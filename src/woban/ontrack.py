@@ -294,58 +294,47 @@ def login_browser(
     timeout: float = 300.0,
     log=print,
 ) -> dict[str, Any]:
-    """用 woban 专用浏览器配置（BROWSER_PROFILE）登录 OnTrack，复用已有的 Okta 会话。"""
-    from .browser_login import Browser, LoginFailed
-    from .cdp import WebSocketClosed
+    """在专用窗口里登录 OnTrack（见 browser_login.visit）。Okta 还认得那个窗口的话，在后台就能登好。
+
+    正好有别的登录在用专用窗口时抛 LoginBusy：不是登录过期，过一会儿再来就行。
+    """
+    from .browser_login import Browser, LoginBusy, LoginFailed, visit
 
     base = normalize_base_url(base_url)
-    login_url = discover_login_url(base)
+    tried: dict[str, float] = {}
+    if interactive:
+        log(f"正在打开 OnTrack 的登录窗口（{base}）。看到 Remember me 的话把它勾上。")
+
+    def look(browser: Browser, urls: list[str]) -> list[dict[str, Any]] | None:
+        relevant = [c for c in filter_applicable_cookies(browser.all_cookies(), base, _now_utc()) if c["name"] in {"refresh_token", "username"}]
+        key = _cookie_header(relevant)
+        if not any(c["name"] == "refresh_token" for c in relevant) or time.monotonic() - tried.get(key, -99) < 5:
+            return None
+        tried[key] = time.monotonic()
+        return relevant
+
+    def check(cookies: list[dict[str, Any]]) -> dict[str, Any] | None:
+        session = exchange_refresh_cookies(base, cookies, now=_now_utc())
+        return save_stored_session(session) if session else None
+
     try:
-        browser = Browser(login_url, headless=not interactive)
+        return visit(discover_login_url(base), look, check, interactive=interactive, timeout=timeout, log=log)
+    except LoginBusy:
+        raise
     except LoginFailed as e:
+        if interactive and not tried:
+            raise OnTrackAuthError(f'{e}。看到 "Remember me" 要勾上，不然 OnTrack 不会记住登录') from e
         raise OnTrackAuthError(str(e)) from e
 
-    if interactive:
-        log(f"已打开 OnTrack 登录窗口（{base}）：完成登录并勾选 Remember me，成功后窗口会自动关闭。")
 
-    started = time.monotonic()
-    last_fingerprint = ""
-    last_checked = 0.0
-    saw_refresh = False
-    try:
-        while time.monotonic() - started < timeout:
-            time.sleep(1.0)
-            try:
-                urls = browser.page_urls()
-                if interactive and not urls:
-                    raise OnTrackAuthError("OnTrack 登录窗口被关掉了，尚未完成登录（请重新运行 monash ontrack login）")
-                raw_cookies = browser.cdp.call("Storage.getCookies").get("cookies", [])
-            except (WebSocketClosed, OSError, RuntimeError) as e:
-                raise OnTrackAuthError("OnTrack 登录窗口已关闭，尚未完成登录") from e
-
-            now = _now_utc()
-            applicable = filter_applicable_cookies(raw_cookies, base, now)
-            relevant = [c for c in applicable if c["name"] in {"refresh_token", "username"}]
-            if not any(c["name"] == "refresh_token" for c in relevant):
-                continue
-            saw_refresh = True
-            fp = _cookie_header(relevant)
-            if fp == last_fingerprint and (time.monotonic() - last_checked) < 5.0:
-                continue
-            last_fingerprint = fp
-            last_checked = time.monotonic()
-            session = exchange_refresh_cookies(base, relevant, now=now)
-            if session is not None:
-                return save_stored_session(session)
-
-        if interactive and not saw_refresh:
-            raise OnTrackAuthError(
-                '等待登录超时，未收到刷新 Cookie。请在 OnTrack 登录页勾选 "Remember me" 后重试，'
-                "或运行 monash ontrack login --paste。"
-            )
-        raise OnTrackAuthError("等待 OnTrack 登录超时" if interactive else "后台自动续期 OnTrack 会话超时")
-    finally:
-        browser.close()
+def login(base_url: str, *, window: bool = False, timeout: float = 300.0, log=print) -> dict[str, Any]:
+    """先用 Okta 记住的登录在后台试一次，不行再打开窗口。window=True 直接开窗口。"""
+    if not window and (paths.BROWSER_PROFILE / "Default").exists():
+        try:
+            return login_browser(base_url, interactive=False, timeout=25.0, log=log)
+        except OnTrackAuthError:
+            pass
+    return login_browser(base_url, interactive=True, timeout=timeout, log=log)
 
 
 def parse_pasted_credentials(raw: str, base_url: str, username: str | None = None) -> dict[str, Any]:

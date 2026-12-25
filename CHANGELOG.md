@@ -27,7 +27,8 @@ First release of Woban, 窝伴 in Chinese: a desktop pet that keeps an eye on Mo
 - Course files are put away in folders: one for each unit, inside it one for each section and week, and inside those one for each assignment, activity or Ed chapter that has several files.
 - Search covers file names, the text of course files and Ed posts, and opens a PDF at the right page.
 - Units are shown with their names, not only their codes. A unit taught under two codes shows both, counts as one unit and can be found by either code.
-- Ed, announcements, posts and unit pages open on the original sites, always in your usual browser, so one university sign-in there covers every link. The card closes when you follow a link from it.
+- One university sign-in for everything ([ADR 0012](docs/adr/0012-one-sign-in.md)). Moodle, OnTrack and attendance share one sign-in window. While Okta still remembers it, whatever has expired signs in again in the background, without a window and without Okta Verify. Keep me signed in is ticked for you, and stays off once you untick it.
+- Announcements, posts and unit pages open on the original sites. Moodle, OnTrack and attendance pages open in a window of Woban's own that is already signed in. If the Moodle sign-in has expired, Woban signs in first and then opens the page you clicked. Settings can send them to your usual browser instead, where Ed, Gmail and everything else opens. The card closes when you follow a link from it.
 - New files and posts arrive by themselves every hour while the pet is running.
 - Only files your teachers uploaded are saved. Text on Moodle and Ed pages, web notes and lists of links are no longer copied into `.md` files; read them on the site. `monash config save_pages true` brings the copies back, for searching or exporting that text.
 

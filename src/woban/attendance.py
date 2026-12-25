@@ -8,13 +8,14 @@ import json
 import os
 import re
 import sqlite3
-import time
+import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .paths import DATA_DIR, HOME, SECRETS_DIR, ensure_private_dir, write_secret
+from . import paths
+from .paths import DATA_DIR, SECRETS_DIR, ensure_private_dir, write_secret
 from .update_check import package_spec
 
 # The parser and day menu were verified against the Malaysia campus portal. Other campuses can
@@ -24,6 +25,7 @@ STATE_FILE = SECRETS_DIR / "attendance-state.json"
 CACHE_FILE = DATA_DIR / "attendance" / "records.json"
 ASSETS = Path(__file__).with_name("attendance_assets")
 TZ = ZoneInfo(os.environ.get("MONASH_ATTENDANCE_TZ", "Asia/Kuala_Lumpur"))
+LOGIN_CLUE = re.compile(r"sign in to|登录您的帐户|session.*expired", re.I)
 
 
 class AttendanceAuthError(RuntimeError):
@@ -45,45 +47,50 @@ def _save_state(context):
     write_secret(STATE_FILE, json.dumps(state))
 
 
-@contextmanager
-def persistent_browser(headless=False):
-    from .local_state import file_lock
-    from .browser_login import find_browser
-    profile = HOME / "attendance-browser"
-    ensure_private_dir(profile)
-    with file_lock(HOME / "attendance-profile.lock", timeout=2 if headless else 60):
-        with _playwright()() as p:
-            executable = find_browser()
-            context = p.chromium.launch_persistent_context(
-                str(profile), headless=headless, timezone_id=str(TZ),
-                **({"executable_path": executable} if executable else {}))
-            try:
-                yield context
-            finally:
-                context.close()
+def _take(browser, urls):
+    """登录窗口停在考勤网站自己的页面上了，就取它自己的 cookie。Okta 和别的网站的不看。"""
+    if not any(url.startswith(ORIGIN + "/student/") for url in urls):
+        return None
+    host = urllib.parse.urlsplit(ORIGIN).hostname
+    text = browser.run(host, "document.body && document.body.innerText") or ""
+    if not re.search(r"attendance|semester|units|logout|log out", text, re.I) or LOGIN_CLUE.search(text):
+        return None
+    keep = ("name", "value", "domain", "path", "expires", "httpOnly", "secure")
+    return [{**{k: c[k] for k in keep if k in c}, "sameSite": c.get("sameSite") or "Lax"}
+            for c in browser.all_cookies() if (c.get("domain") or "").lstrip(".").lower() == host] or None
+
+
+def sign_in(interactive=True, timeout=600):
+    """在专用窗口里登录考勤（见 browser_login.visit）。Okta 还认得那个窗口的话，在后台就能登好。不经手密码，也不代答 MFA。
+
+    正好有别的登录在用专用窗口时抛 LoginBusy：不是登录过期，过一会儿再来就行。
+    """
+    from . import attendance_auto, attendance_http, attendance_session, browser_login
+    attendance_http.reach()
+    try:
+        cookies = browser_login.visit(ORIGIN + "/student/Default.aspx", _take, lambda found: found,
+                                      interactive=interactive, timeout=timeout, log=lambda *_: None)
+    except browser_login.LoginBusy:
+        raise
+    except browser_login.LoginFailed as e:
+        raise AttendanceAuthError(str(e)) from e
+    # A background probe must finish before the new login replaces its old state.
+    with attendance_http.portal_lock(timeout=60):
+        write_secret(STATE_FILE, json.dumps({"cookies": cookies, "origins": []}))
+        attendance_auto.record_login()
+        if interactive:
+            return attendance_session.record("authenticated", authenticated=True)
+        return attendance_session.record("recovered", authenticated=True, method="local_sso")
 
 
 def login(timeout=600):
-    """User-facing login helper; never handles a password or automates MFA."""
-    with persistent_browser(headless=False) as context:
-        page = context.new_page()
-        page.goto(ORIGIN + "/student/Default.aspx", wait_until="domcontentloaded")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if page.is_closed():
-                raise AttendanceAuthError("Login window closed before completion")
-            if page.url.startswith(ORIGIN + "/student/"):
-                clue = page.locator("body").inner_text(timeout=10000)
-                if re.search(r"attendance|semester|units|logout|log out", clue, re.I):
-                    from . import attendance_auto, attendance_session, attendance_http
-                    # A background probe must finish before the new login replaces its old state.
-                    with attendance_http.portal_lock(timeout=60):
-                        _save_state(context)
-                        attendance_auto.record_login()
-                        attendance_session.record("authenticated", authenticated=True)
-                    return {"status": "connected", "saved": True}
-            page.wait_for_timeout(1000)
-        raise AttendanceAuthError("Login timed out; complete Monash sign-in and MFA in the browser")
+    """先用 Okta 记住的登录在后台试一次，不行再打开窗口让用户登录。"""
+    from . import attendance_session
+    try:
+        attendance_session.renew()
+    except AttendanceAuthError:
+        sign_in(timeout=timeout)
+    return {"status": "connected", "saved": True}
 
 
 def renew(timeout=30):
@@ -124,7 +131,7 @@ def _check_page(page):
     if not page.url.startswith(ORIGIN + "/student/"):
         raise AttendanceAuthError("Attendance session expired; reconnect with Monash sign-in")
     text = page.locator("body").inner_text(timeout=15000)
-    if re.search(r"sign in to|登录您的帐户|session.*expired", text, re.I):
+    if LOGIN_CLUE.search(text):
         raise AttendanceAuthError("Attendance session expired; reconnect with Monash sign-in")
     return text
 
@@ -176,7 +183,7 @@ def status():
         "authentication": auth.get("status", "unknown"),
         "last_auth_check": auth.get("checked_at"),
         "next_auth_probe_at": auth.get("next_probe_at"),
-        "local_sso_profile": (HOME / "attendance-browser").is_dir(),
+        "local_sso_profile": (paths.BROWSER_PROFILE / "Default").is_dir(),
         "configured": STATE_FILE.is_file(),
         "last_success": cache.get("last_success"),
         "last_method": cache.get("last_method"),

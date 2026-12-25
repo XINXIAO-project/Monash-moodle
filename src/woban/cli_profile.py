@@ -10,8 +10,12 @@ from . import google_export, paths
 from .home import validate_profile
 
 ED_HINT = "Ed 的 API 令牌没有吊销接口，请到 https://edstem.org/au/settings/api-tokens 手动删除"
-SESSIONS = ("secrets", "browser-profile", "attendance-browser")
 TOKENS = ("google-drive-token.json", "gmail-token.json")
+
+
+def _sessions(target: Path) -> list[Path]:
+    """登录和会话都在这几个目录里：凭据、专用登录窗口、点开学校网页的窗口（见 site_window）。"""
+    return [target / "secrets", target / "browser-profile", *sorted(target.glob("pages-[0-9]*"))]
 
 
 def profile_path(name: str) -> Path:
@@ -65,13 +69,14 @@ def remove_profile(name: str, *, all_data: bool = False, yes: bool = False, ask=
     target = profile_path(name)
     if not target.is_dir():
         raise ValueError(f"没有这个 profile：{name}")
-    for part in SESSIONS:
-        if (target / part).is_symlink():
+    sessions = _sessions(target)
+    for directory in sessions:
+        if directory.is_symlink():
             raise ValueError("登录或会话目录不能是符号链接，请先手动检查")
     for token in TOKENS:
         if (target / "secrets" / token).is_symlink():
             raise ValueError("凭据文件不能是符号链接，请先手动检查")
-    deleting = [target] if all_data else [target / part for part in SESSIONS]
+    deleting = [target] if all_data else sessions
     if not yes:
         answer = (ask or input)("将删除以下本机目录，并先吊销 Google 授权：\n" + "\n".join(str(d) for d in deleting) + "\n确认删除？[y/N] ")
         if answer.strip().lower() not in {"y", "yes", "是"}:
@@ -83,8 +88,7 @@ def remove_profile(name: str, *, all_data: bool = False, yes: bool = False, ask=
         shutil.rmtree(target)
         log(f"已删除 profile：{target}")
     else:
-        for part in SESSIONS:
-            directory = target / part
+        for directory in sessions:
             if directory.is_dir():
                 shutil.rmtree(directory)
         log(f"已清除登录和会话，课程资料与数据库仍保留在：{target}")

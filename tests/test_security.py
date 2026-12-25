@@ -117,7 +117,11 @@ def test_login_window_keeps_only_moodle_cookies():
 
 def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
     profile = tmp_path / "browser-profile"
-    seen = {}
+    seen: dict = {"calls": []}
+
+    def call(self, method, params=None, timeout=15, session_id=None):
+        seen["calls"].append((method, *(params or {}).values()))
+        return {"targetInfos": [{"type": "page", "targetId": "left over", "url": "https://monashuni.okta.com"}, {"type": "service_worker", "targetId": "w"}]}
     monkeypatch.setattr(browser_login, "BROWSER_PROFILE", profile)
     monkeypatch.setattr(browser_login, "find_browser", lambda: "/usr/bin/chrome")
     if os.name != "nt":
@@ -125,21 +129,22 @@ def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
             def __init__(self, argv):
                 seen["args"] = argv
                 self.proc = None
-
-            def call(self, method, params=None, timeout=15):
-                return {"product": "Chrome/fake"}
+        FakePipe.call = call
         monkeypatch.setattr(browser_login, "PipeCDP", FakePipe)
     else:
         class FakePopen:
             def __init__(self, args, **kw):
                 seen["args"] = args
-                (profile / "DevToolsActivePort").write_text("9222\n/devtools/browser/x\n", encoding="utf-8")
+                folder = next(a for a in args if a.startswith("--user-data-dir=")).split("=", 1)[1]
+                (Path(folder) / "DevToolsActivePort").write_text("9222\n/devtools/browser/x\n", encoding="utf-8")
 
             def poll(self):
                 return None
         monkeypatch.setattr(browser_login.subprocess, "Popen", FakePopen)
-        monkeypatch.setattr(browser_login, "CDP", lambda url: seen.setdefault("ws", url))
+        monkeypatch.setattr(browser_login, "CDP", lambda url: seen.setdefault("ws", url) and type("FakeCDP", (), {"call": call})())
     browser_login.Browser("https://learning.monash.edu/my/")
+    assert browser_login.RESUME in seen["args"]                    # 不带它，Okta 的登录每次启动都会被浏览器删掉
+    assert seen["calls"][-2:] == [("Target.createTarget", "https://learning.monash.edu/my/"), ("Target.closeTarget", "left over")]
     assert f"--user-data-dir={profile}" in seen["args"]
     if os.name != "nt":
         # macOS / Linux：DevTools 走管道，不开端口，本机别的程序连不上登录窗口
@@ -148,6 +153,8 @@ def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
         assert profile.stat().st_mode & 0o777 == 0o700
     else:
         assert seen["ws"].startswith("ws://127.0.0.1:")
+    browser_login.Browser("about:blank", profile=tmp_path / "other")        # 别的目录不接着上次的来
+    assert f"--user-data-dir={tmp_path / 'other'}" in seen["args"] and browser_login.RESUME not in seen["args"]
 
 
 def _real_chromium():

@@ -212,19 +212,7 @@ def _cmd_login(args) -> int:
     else:
         if args.username:
             raise ValueError("--username 只能与 --paste 一起使用")
-        sess = None
-        if not args.window and (ontrack.paths.BROWSER_PROFILE / "Default").exists():
-            try:
-                sess = ontrack.login_browser(url, interactive=False, timeout=25.0, log=lambda *_: None)
-            except ontrack.OnTrackAuthError:
-                sess = None
-        if sess is None:
-            sess = ontrack.login_browser(
-                url,
-                interactive=True,
-                timeout=float(args.timeout),
-                log=lambda m: print(m, file=sys.stderr),
-            )
+        sess = ontrack.login(url, window=args.window, timeout=float(args.timeout), log=lambda m: print(m, file=sys.stderr))
     ontrack.enable_after_login(url, allow_write=bool(args.allow_write))
     out = {
         "logged_in": True,

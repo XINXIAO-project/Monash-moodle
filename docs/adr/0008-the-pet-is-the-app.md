@@ -21,8 +21,8 @@ Put all everyday features behind the pet, from installing to uninstalling.
   equal to our own address and a secret that only our pages contain. After an action the browser
   can only be sent back to a path in the window. `monash library` on its own still has no buttons.
 - **No copies of pages that already exist.** Ed opens in the browser, and so do posts and unit pages.
-  The window may run in Chrome while the student normally uses Edge or Safari, so its script hands links
-  to `/do/out`, which opens them in the default browser. The university then asks for one sign-in, not two.
+  The window's script hands links to `/do/out`. University pages open from there already signed in
+  ([0012](0012-one-sign-in.md)), everything else in the default browser.
   Text on Moodle and Ed pages is not saved as files either (`save_pages` turns that on).
   An early version had its own Ed pages; they were removed. The window only has what those sites
   lack: everything due in one place, files by week, and one search over files and posts.

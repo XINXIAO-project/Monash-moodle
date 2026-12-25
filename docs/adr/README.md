@@ -15,6 +15,7 @@ Short notes on choices that shape the code, so the reason is still here later. E
 | [0009](0009-woban.md) | A name of our own: Woban | Accepted |
 | [0010](0010-one-click-updates.md) | Updates come from GitHub releases, with one click | Accepted |
 | [0011](0011-mail-ontrack-and-attendance-in-the-window.md) | University mail, OnTrack and attendance in the window | Accepted |
+| [0012](0012-one-sign-in.md) | One university sign-in, kept as long as the university allows | Accepted |
 
 All of them apply to Woban 1.0.0, the first release.
 

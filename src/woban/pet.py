@@ -29,6 +29,7 @@ from typing import Any
 
 from . import __version__, desk_services, pet_alerts, pet_art, theme, update_check
 from . import units as unit_names
+from .browser_login import okta_since
 from .desk import BUSY, NO_BROWSER, OFFLINE, Desk, app_windows, close_window, guess_zone, known, local, marks, never_synced, pet_name, read_ed, signed_in_since
 from .desk_pages import ED_HOME, NAMES, RESULTS
 from .keepalive_service import NO_WINDOW, _platform, system_lang, windowless
@@ -833,15 +834,18 @@ class Pet:
                 return self.restart()
             self.tell(UPDATE_WORDS.get(code, "update_failed"), again="update" if code not in (BUSY, NOTHING_NEW) else None)
         was, self.signing = self.signing, self.desk.login.running()
+        if self.signing and not was and self.desk.wanted:                # 点了一个网页，发现要先登录
+            self.tell("signing")
         if was and not self.signing:
             code = self.desk.login.code
+            self.desk.arrive(code == 0)
             if code == 0:
                 self.happy_until = time.time() + 6
                 self.marks, self.marks_at = None, 0.0
                 self.refresh()
             self.tell(SIGN_IN_WORDS.get(code, "sign_in_failed"), again="login" if code not in (0, BUSY) else None)
         elif self.step % 10 == 0 and self.data and self.checked and not self.busy and not self.signing:
-            if pet_alerts.signed_out(self.data) and signed_in_since(self.checked):
+            if pet_alerts.signed_out(self.data) and (signed_in_since(self.checked) or okta_since(self.checked)):
                 self.refresh()
         was, self.syncing = self.syncing, self.desk.syncing.running()
         if was and not self.syncing:
@@ -932,9 +936,7 @@ class Pet:
         self.close("card")
         self.close("bubble")
         if "://" in path:            # 原来的网站上就有。去了网页，小窗口就别再挡着
-            import webbrowser
-            webbrowser.open(path)
-            self.desk.opened(path)
+            self.desk.out(path)
         else:
             self.desk.open(path if path == "/pet" or not self.new else "/setup")
 

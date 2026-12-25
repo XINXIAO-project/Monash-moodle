@@ -29,7 +29,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import __version__, desk_services, pet_alerts, pet_art, theme
+from . import __version__, desk_services, pet_alerts, pet_art, site_window, theme
 from . import units as unit_names
 from .desk_pages import NAME_MAX, NAMES
 from .desk_service_pages import Pages
@@ -511,7 +511,7 @@ def open_path(path: Path) -> None:
 
 
 def open_site(url: str) -> None:
-    """用平时的浏览器打开网页。窗口自己是用 Chrome 或 Edge 开的，不一定是平时那个；都在同一个里开，学校只用登录一次。"""
+    """用平时的浏览器打开网页。窗口自己是用 Chrome 或 Edge 开的，不一定是平时那个。"""
     import webbrowser
     if os.name == "nt":
         _user32().keybd_event(0, 0, 0, 0)        # 见 open_path
@@ -563,6 +563,7 @@ class Desk:
         self.numbers = count(1)
         self.updating_page = False           # 是在窗口里点的“更新”，装好以后把窗口也重新打开
         self.wish = ""                       # 在网页上点了哪个动作，桌宠看到就做（见 pet.Pet.tick）
+        self.wanted = ""                     # 点了学校的网页，但是要先登录：登录好以后再打开它（见 out）
         self.csrf = secrets.token_urlsafe(24)
         self.server: Any = None
 
@@ -589,6 +590,48 @@ class Desk:
             self.server.server_close()
             self.server = None
 
+    # ---- 去学校的网站
+
+    def visit(self, url: str) -> bool:
+        """打开一个网址。窝伴登录过的学校网站开在窝伴的窗口里，已经登录好（见 site_window）；别的用平时的浏览器。
+
+        返回 False：Moodle 的登录过期了，正在登录，登录好由 arrive 接着打开。要问网络，可能等几秒。
+        """
+        from . import jobs
+        from .moodlelib import MoodleAuthError, MoodleError
+        self.opened(url)
+        if site_window.ours(url):
+            if url.startswith(BASE_URL + "/") and not jobs.surely_alive():
+                try:
+                    jobs.keepalive()
+                except MoodleAuthError:
+                    self.wanted = url
+                    self.login.start()
+                    return False
+                except (MoodleError, OSError):               # 没网：照样打开，浏览器会说清楚
+                    pass
+            if site_window.open_page(url):
+                return True
+        open_site(url)
+        return True
+
+    def out(self, url: str) -> None:
+        """桌宠上点的：学校的网站在线程里打开，桌宠不会停住。"""
+        if site_window.ours(url):
+            threading.Thread(target=self.visit, args=(url,), daemon=True).start()
+        else:
+            self.visit(url)
+
+    def arrive(self, signed_in: bool) -> None:
+        """登录窗口关了。登录好了的话，接着打开刚才点的网页。"""
+        url, self.wanted = self.wanted, ""
+        if url and signed_in:
+            self.out(url)
+
+    def ready(self) -> None:
+        """登录换过的话，趁空放进窝伴的窗口里，点网页的时候不用等。"""
+        threading.Thread(target=site_window.prepare, daemon=True).start()
+
     # ---- 状态
 
     def update(self, got: dict | Exception) -> None:
@@ -600,6 +643,7 @@ class Desk:
                     got["drafts"] = [*(got.get("drafts") or []), *(a for a in self.data.get("drafts") or [] if a.get("cmid") not in have)]
                 self.data, self.checked = got, time.time()
                 self.turn += 1
+            self.ready()
 
     def look_again(self) -> None:
         """打开卡片或待办时，用户多半刚从 Ed 或 Moodle 回来：在后台问一下帖子读了没有、草稿交了没有。结果由 settle 并进去。"""
@@ -806,6 +850,7 @@ class Desk:
         s = {"banner": p.sign_in(True, "/settings") if self.login.running() else "", "signed_in": self.signed_in(), "ed": ed_state(), "units": units(),
              "last": jobs.last_sync_at(), "run": self.syncing.running(), "auto_sync": self.state.get("auto_sync", True),
              "max_file_mb": f"{float(values['max_file_mb']):g}", "download_videos": bool(values["download_videos"]), "start": self.autostart[0](),
+             "school_window": bool(values["school_window"]),
              "lang": self.state.get("lang") or "", "timezone": zone, "apps": ai_apps(), "folder": str(FILES_DIR), "version": __version__,
              "update": update_check.info(), "updating": self.updating.running(), "look": update_check.enabled(),
              "update_failed": self.updating.code not in (None, 0)}
@@ -986,8 +1031,9 @@ class Desk:
             self.state["still"] = [pack for pack in PACKS if pack in still]
         elif key == "lang" and value in ("", "zh", "en"):
             self.state["lang"] = value
-        elif key == "download_videos":
+        elif key in ("download_videos", "school_window"):
             save_settings({key: value == "1"})
+            self.ready()
         elif key == "timezone" and value in CHOICES[key]:
             set_zone(value)
         elif key == "max_file_mb" and value in CHOICES[key]:
@@ -1023,9 +1069,7 @@ class Desk:
         url = form.get("url", "")
         if not url.startswith(("https://", "http://")):
             return Reply(404, self.pages().problem("wrong", "wrong_do"))
-        open_site(url)
-        self.opened(url)
-        return Reply(204)
+        return Reply(204) if self.visit(url) else self.back(form, default="/todo")        # 要先登录：这一页重新打开，上面会说登录窗口开着
 
     def do_folder(self, form: dict) -> Reply:
         """某门课的文件夹；没说哪门就开放课件的那个。"""
@@ -1151,7 +1195,7 @@ class Desk:
         to = {"back": f"/connect?to={name}"}
         if name not in desk_services.SERVICES or not desk_services.offered(name):
             return Reply(404, self.pages().problem("wrong", "wrong_do"))
-        if name == "ontrack" and self.login.running():          # 两个登录窗口用的是同一份浏览器配置
+        if name != "mail" and self.login.running():             # 学校的几样都在同一个登录窗口里登录
             return self.back(to, "join_wait")
         if self.joining.running():
             return self.back(to, "" if desk_services.step()[0] == name else "join_busy")
@@ -1172,6 +1216,7 @@ class Desk:
             return self.back({"back": f"/connect?to={name}"}, "join_busy")
         self.fetching[name].stop()
         desk_services.leave(name)
+        self.ready()                                         # 窝伴的窗口里那一份登录也拿掉
         self.merge()
         return self.back({"back": "/settings"}, "c_left")
 

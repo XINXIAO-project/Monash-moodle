@@ -1,7 +1,7 @@
 """Attendance session checks and local-only silent SSO recovery.
 
-The persistent browser profile stays on the login machine. Only portal application
-state is exported by attendance._save_state; no passwords, MFA or IdP state are pushed.
+The login window's profile stays on the login machine. Only the portal's own cookies are
+exported by attendance.sign_in; no passwords, MFA or IdP state are pushed.
 """
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import json
 import time
 from datetime import datetime
 
-from . import attendance as A
+from . import attendance as A, paths
+from .browser_login import okta_since
 from .paths import DATA_DIR, load_settings, write_secret
 
 STATUS_FILE = DATA_DIR / 'attendance' / 'authentication.json'
+COOLDOWN = 3600          # 要本人登录以后，这么多秒内不再试；刚在别处登录过学校的话除外
 
 
 def read_status():
@@ -44,30 +46,11 @@ def _require_personal_mode():
 
 
 def renew(timeout=30):
-    """Try the existing local SSO profile; never enter credentials or answer MFA."""
+    """Try the Okta sign-in kept in the login window's profile; never enter credentials or answer MFA."""
     _require_personal_mode()
-    if not (A.HOME / 'attendance-browser').is_dir():
+    if not (paths.BROWSER_PROFILE / 'Default').is_dir():
         raise A.AttendanceAuthError('No local SSO profile; run monash attendance login on your computer')
-    timeout = max(1, min(float(timeout), 120))
-    deadline = time.monotonic() + timeout
-    with A.persistent_browser(headless=True) as context:
-        page = context.new_page()
-        page.goto(A.ORIGIN + '/student/Default.aspx', wait_until='domcontentloaded', timeout=int(timeout * 1000))
-        while time.monotonic() < deadline:
-            if page.is_closed():
-                break
-            try:
-                A._check_page(page)
-            except A.AttendanceAuthError:
-                pass
-            else:
-                from . import attendance_auto, attendance_http
-                with attendance_http.portal_lock():
-                    A._save_state(context)
-                    attendance_auto.record_login()
-                    return record('recovered', authenticated=True, method='local_sso')
-            page.wait_for_timeout(500)
-    raise A.AttendanceAuthError('SSO requires interactive sign-in or MFA; run monash attendance login')
+    return A.sign_in(interactive=False, timeout=max(1, min(float(timeout), 120)))
 
 
 def maintain(force=False):
@@ -78,7 +61,8 @@ def maintain(force=False):
     next_probe = old.get('next_probe_at', 0)
     if not isinstance(next_probe, (int, float)):
         next_probe = 0
-    if not force and same_state and old.get('status') == 'needs_login' and time.time() < next_probe:
+    if (not force and same_state and old.get('status') == 'needs_login' and time.time() < next_probe
+            and not okta_since(next_probe - COOLDOWN)):
         return {**old, 'checked': False}
     if A.STATE_FILE.is_file():
         try:
@@ -99,5 +83,5 @@ def maintain(force=False):
     except A.AttendanceAuthError:
         # An unavailable IdP session is not recovered by repeatedly using an expired app cookie.
         return record('needs_login', authenticated=False, checked=True,
-                      next_probe_at=time.time() + 3600,
+                      next_probe_at=time.time() + COOLDOWN,
                       action='Run monash attendance login locally; complete Monash sign-in/MFA')

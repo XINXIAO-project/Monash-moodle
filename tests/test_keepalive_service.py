@@ -60,10 +60,15 @@ def test_network_error_keeps_no_details(status, monkeypatch):
 
 
 def test_log_stays_small(status):
-    for i in range(3000):
-        K._log(f"2026-12-06T00:00:00+00:00 renewed {i:05d}")
-    text = (status / "keepalive.log").read_text(encoding="utf-8")
-    assert len(text) <= K.LOG_LIMIT + 200 and text.endswith("renewed 02999\n")
+    log, line = status / "keepalive.log", "2026-12-06T00:00:00+00:00 renewed {:05d}\n"
+    log.write_text("".join(map(line.format, range(K.LOG_LIMIT // len(line.format(0))))), encoding="utf-8")        # 差一点就满
+    sizes = []
+    for i in range(2000, 2100):
+        K._log(line.format(i).rstrip())
+        sizes.append(len(log.read_text(encoding="utf-8")))
+    text = log.read_text(encoding="utf-8")
+    assert max(sizes) <= K.LOG_LIMIT + 200 and min(sizes) < K.LOG_LIMIT * 0.6                   # 满了就只留后一半
+    assert text.endswith("renewed 02099\n") and all(len(x) == len(line.format(0)) - 1 for x in text.splitlines())
 
 
 def test_plist_is_valid_and_runs_every_interval():

@@ -28,7 +28,7 @@ something matters and shows the next 7 days when clicked.
 - **Read-only.** It uses the same read-only calls as `monash todo`, every 30 minutes, and
   never opens a sign-in window by itself. When the session has expired it makes the same
   background attempt as the MCP server (`session_recovery`), then waits for the student to
-  click the sign-in button.
+  click the sign-in button or a Moodle page.
 
 Costs: another background process, and a start-up entry outside the app (the `Run`
 registry key, a LaunchAgent or an XDG autostart file) that `monash uninstall`

@@ -62,6 +62,7 @@ DEFAULTS = {
     "tz_offset": 8,               # Moodle 账号的时区（页面上的时间按它显示）：马来西亚 8，澳洲 10（夏令时 11）
     "files_dir": "",              # 课件放哪；空 = 数据目录下的 files。Windows 路径太长时改成 C:\\Monash 之类
     "browser": "",                # 登录窗口用哪个浏览器程序；空 = 自动找 Chrome / Edge / Brave
+    "school_window": True,        # 从桌宠点开的 Moodle、OnTrack、考勤网页，开在窝伴自己的浏览器窗口里，已经登录好；false = 用平时的浏览器
     "export_format": "pdf",       # 课程资料正文导出为 pdf、both（PDF 和 md）或 md
     "export_dir": "",             # 课程资料导出到哪；空 = “下载”。每次导出在弹窗里选过就记住
     "google_docs_format": "pdf",  # Google Docs 导出格式：pdf 或 docx

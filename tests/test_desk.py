@@ -548,11 +548,12 @@ def test_first_run_shows_only_the_guide(home, monkeypatch):
         d.close()
 
 
-def test_links_to_the_school_open_in_the_usual_browser(window, monkeypatch):
+def test_links_open_in_the_usual_browser_when_woban_is_not_signed_in_there(window, monkeypatch):
     import webbrowser
     d, b = window
     opened = []
     monkeypatch.setattr(webbrowser, "open", opened.append)
+    monkeypatch.setattr(desk.site_window, "open_page", lambda url: pytest.fail("not signed in there"))
     for path in ("/todo", "/", "/settings"):                                     # 每一页都带着这张表，脚本把点到的网址填进去
         assert b.get(path)[2].count('<form id="out" method="post" action="/do/out" hidden>') == 1
     assert "a[target]" in desk_pages.SCRIPT and "f.submit()" in desk_pages.SCRIPT
@@ -561,6 +562,66 @@ def test_links_to_the_school_open_in_the_usual_browser(window, monkeypatch):
     for url in ("file:///C:/Windows/notepad.exe", "claude://x", "calc.exe", "", "javascript:alert(1)"):
         assert b.post("/do/out", csrf=d.csrf, url=url)[0] == 404
     assert b.post("/do/out", csrf="wrong", url="https://example.edu")[0] == 403 and len(opened) == 1
+
+
+@pytest.fixture
+def school(window, monkeypatch):
+    """登录过 Moodle 的窝伴。went 里是哪个网址去了哪边。"""
+    import webbrowser
+    d, b = window
+    went = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: went.append(("usual", url)))
+    monkeypatch.setattr(desk.site_window, "open_page", lambda url: went.append(("ours", url)) or True)
+    monkeypatch.setattr(desk.site_window, "ours", lambda url: url.startswith("https://learning.monash.edu/"))
+    monkeypatch.setattr(jobs, "read_status", lambda: {"session": {"state": "valid", "time_remaining": 14400, "checked_at": datetime.now(timezone.utc).isoformat()}})
+    monkeypatch.setattr(jobs, "keepalive", lambda: pytest.fail("still signed in for sure"))
+    d.login = types.SimpleNamespace(on=False, code=None, running=lambda: d.login.on, start=lambda: setattr(d.login, "on", True))
+    return d, b, went
+
+
+def test_school_pages_open_already_signed_in(school, monkeypatch):
+    d, b, went = school
+    page = "https://learning.monash.edu/mod/assign/view.php?id=7"
+    assert b.post("/do/out", csrf=d.csrf, url=page, back="/todo")[0] == 204 and went == [("ours", page)]
+    assert b.post("/do/out", csrf=d.csrf, url="https://edstem.org/au/dashboard", back="/todo")[0] == 204 and went.pop() == ("usual", "https://edstem.org/au/dashboard")
+    monkeypatch.setattr(desk.site_window, "open_page", lambda url: False)                       # 窗口没能准备好，照样打得开
+    assert b.post("/do/out", csrf=d.csrf, url=page, back="/todo")[0] == 204 and went.pop() == ("usual", page)
+    assert "f.elements.back.value=" in desk_pages.SCRIPT and '<input type="hidden" name="back">' in b.get("/todo")[2]
+
+
+def test_a_school_page_waits_for_the_sign_in(school, monkeypatch):
+    """点了 Moodle 的网页才发现登录过期：先登录，登录好以后接着打开刚才那一页，不用再点一次。"""
+    d, b, went = school
+    page = "https://learning.monash.edu/mod/assign/view.php?id=7"
+    monkeypatch.setattr(jobs, "read_status", lambda: {"session": {"state": "valid", "time_remaining": 14400, "checked_at": "2026-01-01T00:00:00+00:00"}})
+
+    def expired():
+        raise moodlelib.MoodleAuthError("expired")
+    monkeypatch.setattr(jobs, "keepalive", expired)
+    status, headers, _ = b.post("/do/out", csrf=d.csrf, url=page, back="/todo")
+    assert (status, headers["Location"]) == (303, "/todo") and d.login.on and not went and d.wanted == page
+    assert "The sign-in window is open" in b.get("/todo")[2]
+    d.arrive(False)
+    assert not went and not d.wanted                                                            # 没登录成，就不打开了
+    monkeypatch.setattr(jobs, "keepalive", lambda: 14400)
+    d.wanted = page
+    d.arrive(True)
+    for _ in range(100):
+        if went:
+            break
+        time.sleep(0.02)
+    assert went == [("ours", page)] and not d.wanted
+    monkeypatch.setattr(jobs, "keepalive", lambda: (_ for _ in ()).throw(OSError("offline")))   # 没网：照样打开，浏览器会说清楚
+    assert d.visit(page) and went == [("ours", page)] * 2
+
+
+def test_where_school_pages_open_is_a_setting(window):
+    d, b = window
+    assert paths.load_settings()["school_window"] and 'name="key" value="school_window"' in b.get("/settings")[2]
+    b.post("/do/set", csrf=d.csrf, key="school_window", value="0", back="/settings")
+    assert paths.load_settings()["school_window"] is False
+    b.post("/do/set", csrf=d.csrf, key="school_window", value="1", back="/settings")
+    assert paths.load_settings()["school_window"] is True
 
 
 def test_sync_in_the_background(window, monkeypatch):

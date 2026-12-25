@@ -15,8 +15,8 @@ import pytest
 from test_desk import home, window  # noqa: F401  同一个编造的窗口
 from test_pet import FakeTask
 
-from woban import (attendance, attendance_session, browser_login, desk, desk_pages, desk_service_pages, desk_services as DS, gmail, google_export,
-                   ontrack, paths, pet_alerts, service_actions, service_setup)
+from woban import (attendance, attendance_auto, attendance_http, attendance_session, browser_login, desk, desk_pages, desk_service_pages, desk_services as DS, gmail,
+                   google_export, jobs, ontrack, paths, pet_alerts, service_actions, service_setup)
 
 SITE = "https://ontrack.infotech.monash.edu"
 
@@ -28,7 +28,6 @@ def clean(monkeypatch, tmp_path):
     monkeypatch.setattr(DS, "DATA_DIR", tmp_path / "state")
     monkeypatch.setattr(DS, "STEP", tmp_path / "state" / "connect.json")
     monkeypatch.setattr(DS, "CODES", tmp_path / "state" / "codes.json")
-    monkeypatch.setattr(DS, "HOME", tmp_path / "home")
     monkeypatch.setattr(DS, "MAILBOX", None)
     for name in ("STATE_FILE", "CACHE_FILE"):
         monkeypatch.setattr(attendance, name, DS.SECRETS_DIR / "attendance-state.json" if name == "STATE_FILE" else tmp_path / "attendance" / "cache.json")
@@ -383,6 +382,7 @@ def test_connecting_only_asks_for_what_the_window_needs(monkeypatch):
     monkeypatch.setattr(gmail, "login", lambda client, manage: asked.append(manage))
     monkeypatch.setattr(DS, "_get_mail", lambda: "")
     monkeypatch.setattr(attendance, "login", lambda: None)
+    monkeypatch.setattr(browser_login, "find_browser", lambda: "browser")
     monkeypatch.setattr(DS, "_get_classes", lambda: "")
     assert DS.connect("mail") == 0 and asked == [False] and steps == ["install", "sign"]        # 邮件由桌宠自己去读
     assert DS.connect("attendance") == 0 and DS.last("mail") == 0 and DS.last("attendance") > 0
@@ -408,8 +408,33 @@ def test_ontrack_uses_the_remembered_sign_in_first(monkeypatch, tmp_path):
     (tmp_path / "profile" / "x" / "Default").mkdir(parents=True)
     assert DS.connect("ontrack") == 0 and windows == [True, False, True]
     assert paths.load_settings()["ontrack_enabled"] and not paths.load_settings()["ontrack_write_enabled"]
-    with browser_login._one_at_a_time(True, print):                                           # Moodle 的登录窗口开着
-        assert DS.connect("ontrack") == DS.BUSY
+
+
+@pytest.mark.parametrize("name", ["ontrack", "attendance"])
+def test_one_sign_in_at_a_time(monkeypatch, name):
+    """学校的几样都在同一个登录窗口里登录：窗口开着的时候不算没登录成功，请用户先去那边登完。"""
+    monkeypatch.setattr(browser_login, "find_browser", lambda: "browser")
+    monkeypatch.setattr(service_setup, "prepare", lambda *a: None)
+    monkeypatch.setattr(attendance_http, "reach", lambda: None)
+    monkeypatch.setattr(ontrack, "discover_login_url", lambda base: base)
+    with browser_login._one_at_a_time(True, print):
+        assert DS.connect(name) == DS.BUSY
+    monkeypatch.setattr(browser_login, "find_browser", lambda: None)
+    assert DS.connect(name) == DS.NO_BROWSER
+
+
+def test_a_sign_in_elsewhere_brings_the_expired_ones_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(DS, "connected", lambda name: True)
+    monkeypatch.setattr(attendance_auto, "due", lambda *a: False)
+    for name in DS.SERVICES:
+        DS.note(name, "out")
+        assert not DS.due(name)
+    jobs.update_status({"okta_at": time.time() + 1})
+    assert [name for name in DS.SERVICES if DS.due(name)] == [name for name in DS.SERVICES if name != "mail"]        # 邮箱是 Google 的登录
+    for name in DS.SERVICES:
+        DS.note(name, "")
+        assert not DS.due(name)                                                               # 本来就登录着的不用提前再取
 
 
 def test_connecting_says_what_went_wrong(window, monkeypatch):  # noqa: F811
@@ -538,7 +563,6 @@ def test_disconnecting_removes_what_was_kept_here(window, joined, monkeypatch): 
     monkeypatch.setattr(google_export, "revoke_token", revoked.append)
     monkeypatch.setattr(ontrack, "clear_session", lambda: cleared.append(1))
     paths.save_settings({"gmail_manage_enabled": True, "attendance_submit_enabled": True})
-    (DS.HOME / "attendance-browser").mkdir(parents=True)
     d.data = DS.add(dict(d.data))
     store = gmail.Store()                                                                     # 用命令行留过副本的，也一起删
     store.set_state("query", "newer_than:60d")
@@ -553,7 +577,7 @@ def test_disconnecting_removes_what_was_kept_here(window, joined, monkeypatch): 
     settings = paths.load_settings()
     assert not any(settings[k] for keys in DS.SETTING.values() for k in keys)
     assert revoked == [gmail.TOKEN_FILE] and cleared and not gmail.TOKEN_FILE.exists() and not attendance.STATE_FILE.exists()
-    assert not (DS.HOME / "attendance-browser").exists() and not ontrack.CACHE_FILE.exists()
+    assert not ontrack.CACHE_FILE.exists()
     assert DS.MAILBOX is None and not gmail.DB_FILE.exists() and not (gmail.DB_FILE.parent / "attachments").exists()
     assert d.data["services"] == {"out": []}
 

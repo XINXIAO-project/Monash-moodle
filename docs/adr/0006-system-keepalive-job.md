@@ -22,4 +22,4 @@ Costs: a scheduled job outside the app that has to be removed on uninstall
 (`monash uninstall` does it), and a path to the installed program baked into the
 job, which `monash setup` refreshes. It still can't run while the computer is
 asleep or off, and Okta's own session length decides whether recovery works
-without MFA. Named profiles, materials-only mode and `WOBAN_HOME` overrides don't install it.
+without MFA ([0012](0012-one-sign-in.md)). Named profiles, materials-only mode and `WOBAN_HOME` overrides don't install it.

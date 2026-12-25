@@ -45,6 +45,7 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__, edlib, jobs
+from .browser_login import LoginBusy
 from .gmail import GmailAuthError, GmailError
 from . import features as F
 from .edlib import EdAuthError
@@ -1147,7 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
     except LookupError as e:                   # 包括 edquery.NotFound
         print(e, file=sys.stderr)
         return EXIT_NOT_FOUND
-    except jobs.SyncBusy as e:
+    except (jobs.SyncBusy, LoginBusy) as e:
         print(e, file=sys.stderr)
         return 1
     except ValueError as e:

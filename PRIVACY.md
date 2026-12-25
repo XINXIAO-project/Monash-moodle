@@ -40,6 +40,7 @@ The software does not use your data for advertising, does not sell it, and does 
 - Mail is not stored. It is read from Gmail when needed and held in memory only. The exceptions are ones you ask for on the command line: a copy made with `monash gmail sync --query` and attachments you download. `monash gmail forget` deletes both.
 - Synced data (course files, posts) is stored on the machine that runs your instance: your own computer, or a server you control.
 - Sign-in state (Moodle session, Ed token, Google OAuth tokens) is stored on that same machine in a private, owner-only directory. Passwords are never stored; Google sign-in happens in your own browser.
+- The sign-in window has a browser folder of its own (`browser-profile`). The university's Okta sign-in stays in there: Woban uses it to sign in to Moodle, OnTrack and attendance again, but does not read or copy it. The window that university pages open in has another folder (`pages-1`), where Woban puts its own Moodle, OnTrack and attendance sign-ins. That folder is deleted when you choose your usual browser in Settings.
 - Nothing is sent to the maintainer or to any analytics or telemetry service.
 
 ## Sharing
@@ -78,6 +79,7 @@ Changes to this policy are published in this file, with the history visible in t
 - 这是开源、自托管的软件：每个人在自己的电脑或自己的服务器上运行，维护者不运营共享服务，也收不到任何人的数据。
 - 邮件不存下来：默认只看收件箱里最新的 5 封，用的时候直接从 Gmail 读，只放在内存里。只有你自己用命令行要的才会存：`monash gmail sync --query` 留的副本，和下载的附件。`monash gmail forget` 一起删掉。
 - 数据（课件、帖子）和登录凭据只保存在运行实例的那台机器上，凭据存放在仅本人可读的目录，不保存密码。
+- 登录窗口用自己的浏览器目录（`browser-profile`），学校的 Okta 登录只留在那里面：窝伴靠它重新登录 Moodle、OnTrack 和考勤，不读取也不复制它。点开学校网页的那个窗口用另一个目录（`pages-1`），里面放的是窝伴自己的 Moodle、OnTrack 和考勤登录。在设置里改用平时的浏览器，这个目录就会删掉。
 - Gmail 为可选功能；在桌宠的窗口里连接只申请 `gmail.readonly`；在 AI 软件里连接或运行普通的 `monash gmail login` 默认申请 `gmail.modify`，可以读邮件、创建草稿、发送已审阅的草稿和修改标签。只需要读取时用 `monash gmail login --read-only`，申请 `gmail.readonly`。邮箱操作在你确认具体内容后才执行，软件不提供彻底删除邮件的操作。
 - Google 课程文件另用 `monash google login` 授权，独立保存令牌，只申请 `https://www.googleapis.com/auth/drive.readonly`；该权限允许读取账号有权访问的全部 Drive 文件，课程导出器实际处理所选课程中链接的文件，不能修改文件，也不授予 Gmail 权限。Docs、Slides 默认导出 PDF（Docs 可改 DOCX），Sheets 导出 XLSX，其他文件保留原格式。API 受限或文件过大时会尝试专用登录浏览器的 Google 会话，Cookie 只在内存中；失败项在索引中保留链接和原因。`monash google logout` 先吊销授权再删除本机令牌，失败则保留令牌供重试。
 - 命名 `--profile NAME` 隔离凭据、数据库、课件和浏览器会话，强制只导课程资料，跳过 Gmail、考勤和 Ed 讨论区；不能远程服务或用 `monash connect` 配置进 AI 软件。整课导出包含作业说明和可见评分标准，但排除个人提交、成绩、反馈、邮件、私信和考勤；导出是普通本地文件，分享前请检查内容。
@@ -94,4 +96,4 @@ In the default profile, assignment submission and feedback tools read only what 
 
 ## Attendance recovery
 
-Silent attendance recovery reuses the existing isolated browser profile only on the login computer. It does not export IdP/Okta cookies or automate passwords/MFA. Only the application state filtered by the attendance adapter is saved for optional transfer. Authentication status stores timestamps and application-file metadata rather than cookie values. Failed recovery preserves the old application-state file and backs off until the next probe or a replacement file.
+Silent attendance recovery reuses the browser folder of the sign-in window, only on the login computer. It does not export IdP/Okta cookies or automate passwords/MFA. Only the application state filtered by the attendance adapter is saved for optional transfer. Authentication status stores timestamps and application-file metadata rather than cookie values. Failed recovery preserves the old application-state file and backs off until the next probe or a replacement file.

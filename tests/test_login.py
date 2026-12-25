@@ -13,7 +13,7 @@ HOME = "https://learning.monash.edu/my/"
 def world(tmp_path, monkeypatch):
     """可以拨的钟、假浏览器和假 Moodle。"""
     class World:
-        now, pages, opened, valid, shown = 0.0, [OKTA], [], False, 0
+        now, pages, opened, valid, shown, ticked = 0.0, [OKTA], [], False, 0, 0
         log: list[str] = []
     w = World()
     w.opened, w.log = [], []
@@ -32,6 +32,9 @@ def world(tmp_path, monkeypatch):
 
         def show(self):
             w.shown += 1
+
+        def remember(self):
+            w.ticked += 1
 
         def close(self):
             pass
@@ -91,6 +94,48 @@ def test_automatic_sign_in_is_tried_first_otherwise(world):
     world.pages = lambda now: [HOME] if now > 20 else [OKTA]
     B.sign_in(log=world.log.append)
     assert world.opened == ["headless", "window"]
+
+
+def test_keep_me_signed_in_is_ticked_only_in_a_window_the_user_sees(world):
+    world.pages = lambda now: [HOME] if now > 20 else [OKTA]
+    B.login_moodle(interactive=True, log=world.log.append)
+    assert world.ticked > 1                                                         # 登录页是分几步出来的，每次都看一眼
+    world.ticked, world.now = 0, 0.0
+    with pytest.raises(B.LoginFailed):
+        world.pages = [OKTA]
+        B.login_moodle(interactive=False, log=world.log.append)
+    assert world.ticked == 0
+
+
+def test_one_sign_in_brings_the_others_back(world):
+    """在专用窗口里登录过一次，Okta 就又认得它了：因为过期停着的那几样马上可以在后台再试，不用等冷却。"""
+    jobs.update_status({"session": {"state": "needs_login", "next_recovery_at": 9e9}})
+    before = B.time.time() - 1
+    assert not B.okta_since(before)
+    world.pages = ["https://ontrack.example.edu/home"]
+    assert B.visit("https://ontrack.example.edu", lambda b, urls: urls, lambda found: "in", interactive=True, timeout=60, log=world.log.append) == "in"
+    status = jobs.read_status()
+    assert B.okta_since(before) and not B.okta_since(B.time.time() + 1)
+    assert status["session"]["state"] == "expired" and status["session"]["next_recovery_at"] == 0
+    world.pages, world.opened = [HOME], []
+    assert SR.recover_now(world.log.append) == "valid" and world.opened == ["headless"]
+    at = jobs.read_status()["okta_at"]
+    B.login_moodle(interactive=False, log=world.log.append)                          # 后台自己登回去的不算，Okta 的时间没有变长
+    assert jobs.read_status()["okta_at"] == at
+
+
+def test_background_tries_take_turns(world, monkeypatch):
+    held = file_lock(world.profile.parent / "login-profile.lock", timeout=0)
+    held.__enter__()
+    world.pages, sleep = [HOME], B.time.sleep
+
+    def wait(seconds):
+        if world.now > 5:
+            held.__exit__(None, None, None)
+            monkeypatch.setattr(B.time, "sleep", sleep)
+        sleep(seconds)
+    monkeypatch.setattr(B.time, "sleep", wait)
+    assert B.login_moodle(interactive=False, log=world.log.append)["time_remaining"] == 14400 and world.opened == ["headless"]
 
 
 def test_already_signed_in_opens_nothing(world, capsys):

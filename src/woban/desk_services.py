@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
 import time
 import urllib.error
@@ -21,8 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from . import theme
+from .browser_login import okta_since
 from .local_state import atomic_write
-from .paths import DATA_DIR, HOME, SECRETS_DIR, load_settings, page_timezone, save_settings
+from .paths import DATA_DIR, SECRETS_DIR, load_settings, page_timezone, save_settings
 
 SERVICES = ("mail", "ontrack", "attendance")
 # 接上了没有，和 AI 能不能准备改动。窗口只开前一个；断开时两个都关
@@ -124,7 +124,7 @@ def connect(name: str) -> int:
 
     def say(word: str, _: str = "") -> None:
         say_step(name, word)
-    if name == "ontrack" and not find_browser():
+    if name != "mail" and not find_browser():
         return NO_BROWSER
     try:
         if name != "ontrack":
@@ -153,18 +153,9 @@ def _join_mail() -> None:
 
 
 def _join_ontrack() -> None:
-    from . import browser_login, ontrack, paths
+    from . import ontrack
     base = ontrack.configured_base_url()
-
-    def quiet(*_: object) -> None:
-        pass
-    with browser_login._one_at_a_time(True, quiet):                  # 和 Moodle 的登录窗口用的是同一份浏览器配置
-        try:
-            if not (paths.BROWSER_PROFILE / "Default").exists():
-                raise ontrack.OnTrackAuthError("")
-            ontrack.login_browser(base, interactive=False, timeout=25, log=quiet)        # Moodle 的登录还在的话，常常不用再开窗口
-        except ontrack.OnTrackAuthError:
-            ontrack.login_browser(base, interactive=True, timeout=300, log=quiet)
+    ontrack.login(base, log=lambda *_: None)
     ontrack.enable_after_login(base)
 
 
@@ -196,7 +187,6 @@ def leave(name: str) -> None:
         from . import attendance
         for path in (attendance.STATE_FILE, attendance.CACHE_FILE, CODES):
             path.unlink(missing_ok=True)
-        shutil.rmtree(HOME / "attendance-browser", ignore_errors=True)
     _status(name).unlink(missing_ok=True)
 
 
@@ -207,6 +197,8 @@ def due(name: str) -> bool:
     if not connected(name):
         return False
     since = time.time() - last(name)
+    if name != "mail" and problem(name) == "out" and okta_since(last(name)):       # 刚在别处登录过学校，这一样也能自己登回去了
+        return True
     if name == "mail" and MAILBOX is None and not problem(name):          # 桌宠刚打开，内存里还没有
         return since > 60
     if problem(name) in ("offline", "failed"):

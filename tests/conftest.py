@@ -26,6 +26,13 @@ def offline_sockets(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", local_only)
 
 
+@pytest.fixture(autouse=True)
+def no_real_window(monkeypatch):
+    """桌宠每次查完都会把登录放进开学校网页的窗口。测试里不真的去开浏览器；site_window 自己的测试直接叫 _ready。"""
+    from woban import site_window
+    monkeypatch.setattr(site_window, "prepare", lambda: None)
+
+
 @pytest.fixture
 def pages(monkeypatch):
     """网页上的文字也存成 md（默认不存）。"""

@@ -25,7 +25,7 @@ You need Chrome, Edge or Brave. You do not need administrator rights.
 
 > If Windows says it protected your PC, choose **More info**, then **Run anyway**. If a Mac refuses to open the file, go to System Settings → Privacy & Security and choose **Open Anyway** at the bottom. So far people have only used Woban on Windows. Installing, using and updating it on a Mac and on Linux is checked by an automatic test, so please tell us if something goes wrong there.
 
-Signing in to Moodle opens a separate window where you sign in to Monash as usual (Okta and MFA). Your password is never seen or stored.
+Signing in to Moodle opens a separate window where you sign in to Monash as usual (Okta and MFA). Your password is never seen or stored. **Keep me signed in** is ticked for you; untick it on a shared computer. This one sign-in also covers OnTrack and attendance, and while the university still remembers it, Woban signs in again by itself.
 
 ## Everyday use
 
@@ -48,7 +48,7 @@ Click your pet to see what is due in the next 7 days. The buttons under the list
 
 <img src="docs/screenshots/desk-search-en.png" alt="Search results from file names, the text of course files with page numbers, and Ed posts">
 
-It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; do those on the websites. The one thing it can do for you is check in to a class, and only after you confirm. Buttons and links marked ↗ open the original site, where you may need to sign in once.
+It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; do those on the websites. The one thing it can do for you is check in to a class, and only after you confirm. Buttons and links marked ↗ open the original site. Moodle, OnTrack and attendance open in a window of Woban's own that is already signed in; the others open in your usual browser, where you may need to sign in once.
 
 ### When it speaks up
 
@@ -116,7 +116,7 @@ Start with **Check** at the bottom of **Settings**. It tests each part and puts 
 | Problem | Fix |
 | --- | --- |
 | Moodle sign-in expired | Click your pet and choose **Sign in to Moodle** |
-| Links open the university's sign-in page again | Woban's sign-in stays in Woban. Links open in your usual browser, and the university forgets you when you close it. Leave the browser open and you sign in once |
+| Okta Verify asks again | The university ends a sign-in after some hours, for example overnight. One sign-in in Woban's window is enough for Moodle, OnTrack and attendance; leave **Keep me signed in** ticked there. Pages in your usual browser need a sign-in of their own, so let them open in **Woban's window** (in **Settings**) |
 | Ed token stopped working, or you want a new one | **Settings**, then **Change token** |
 | The pet is gone | Double-click Woban on your desktop |
 | The installer says the program is in use | Quit Claude and other connected apps completely (on Windows, right-click the tray icon), then double-click the installer again |

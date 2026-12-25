@@ -179,7 +179,7 @@ def profiles(tmp_path,monkeypatch):
     monkeypatch.setattr(paths,"HOME",tmp_path)
     monkeypatch.setattr(paths,"SECRETS_DIR",tmp_path/"secrets")
     for root in (tmp_path,tmp_path/"profiles/alice",tmp_path/"profiles/bob"):
-        for directory in ("secrets","data","files","browser-profile","attendance-browser"):
+        for directory in ("secrets","data","files","browser-profile","pages-1"):
             (root/directory).mkdir(parents=True,exist_ok=True)
         for name in ("moodle-cookie","ed-token","google-drive-token.json","gmail-token.json"):
             (root/"secrets"/name).write_text("编造的文件内容，不是凭据", encoding="utf-8")
@@ -200,7 +200,7 @@ def test_profile_remove_revokes_all_then_deletes_only_target(profiles,monkeypatc
     called=[]
     def revoke(path):
         assert (alice/"secrets/moodle-cookie").is_file()
-        assert (alice/"browser-profile").is_dir() and (alice/"attendance-browser").is_dir()
+        assert (alice/"browser-profile").is_dir() and (alice/"pages-1").is_dir()
         assert path.parent == alice/"secrets"
         called.append(path.name)
     monkeypatch.setattr(G,"revoke_token",revoke)
@@ -214,7 +214,7 @@ def test_profile_remove_revokes_all_then_deletes_only_target(profiles,monkeypatc
         assert not alice.exists()
     else:
         assert (alice/"data/course.db").is_file() and (alice/"files/sample.txt").is_file()
-        assert not (alice/"secrets").exists() and not (alice/"browser-profile").exists()
+        assert not any((alice/name).exists() for name in ("secrets","browser-profile","pages-1"))
         assert str(alice) in logs[0]
 
 
@@ -237,7 +237,7 @@ def test_profile_remove_confirmation_lists_paths_and_can_cancel(profiles,monkeyp
     before=snapshot(profiles)
     assert not P.remove_profile("alice",ask=lambda text:prompts.append(text) or "no",log=lambda _:None)
     assert str(profiles/"profiles/alice/secrets") in prompts[0]
-    assert str(profiles/"profiles/alice/browser-profile") in prompts[0]
+    assert str(profiles/"profiles/alice/browser-profile") in prompts[0] and str(profiles/"profiles/alice/pages-1") in prompts[0]
     assert snapshot(profiles)==before
 
 

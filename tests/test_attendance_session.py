@@ -1,15 +1,18 @@
 import json
-from contextlib import contextmanager
+import ssl
+import urllib.error
 from unittest.mock import Mock
 
 import pytest
 
-from woban import attendance as A, attendance_session as S, attendance_http as H, attendance_auto
+from woban import attendance as A, attendance_session as S, attendance_http as H, attendance_auto, browser_login as B, jobs, paths
+from woban.local_state import file_lock
 
 
 @pytest.fixture
 def session(tmp_path, monkeypatch):
-    monkeypatch.setattr(A, 'HOME', tmp_path)
+    monkeypatch.setattr(A, 'CACHE_FILE', tmp_path / 'records.json')
+    monkeypatch.setattr(H, 'CACHE_FILE', tmp_path / 'records.json')
     monkeypatch.setattr(A, 'STATE_FILE', tmp_path / 'application.json')
     monkeypatch.setattr(S, 'STATUS_FILE', tmp_path / 'auth.json')
     monkeypatch.setattr(attendance_auto, 'SESSION_FILE', tmp_path / 'lifetime.json')
@@ -58,62 +61,104 @@ def test_expired_application_attempts_silent_local_recovery(session, monkeypatch
     recovery.assert_called_once()
 
 
-class Page:
-    def __init__(self, authenticated=True):
-        self.url = A.ORIGIN + '/student/Default.aspx' if authenticated else 'https://monashuni.okta.com/'
-    def goto(self, *args, **kwargs):
-        pass
-    def is_closed(self):
-        return False
-    def locator(self, *args):
-        return self
-    def inner_text(self, **kwargs):
-        return 'Attendance Units'
-    def wait_for_timeout(self, value):
-        pass
+PORTAL = {'domain': 'attendance.monash.edu.my', 'path': '/', 'secure': True}
 
 
-class Context:
-    def __init__(self, page):
-        self.page = page
-    def new_page(self):
-        return self.page
-    def storage_state(self):
-        return {'cookies': [{'name': 'SSO', 'value': 'synthetic'}],
-                'origins': [{'origin': A.ORIGIN, 'localStorage': []},
-                            {'origin': 'https://monashuni.okta.com', 'localStorage': []}]}
-    def cookies(self, urls):
-        assert urls == [A.ORIGIN + '/student/']
-        return [{'name': 'application', 'value': 'synthetic-app'}]
+@pytest.fixture
+def window(session, monkeypatch):
+    """假的登录窗口：停在 urls 上，页面上写着 text。started 里是它开过几次、是不是在后台。"""
+    fake = Mock(urls=[A.ORIGIN + '/student/Default.aspx'], text='Attendance Units', started=[])
+    fake.all_cookies.return_value = [
+        {'name': 'StudentFedAuth', 'value': 'synthetic-app', 'expires': -1, 'httpOnly': True, 'session': True, 'priority': 'Medium', **PORTAL},
+        {'name': 'idx', 'value': 'synthetic-okta', 'domain': 'monashuni.okta.com', 'path': '/', 'secure': True},
+        {'name': 'other', 'value': 'x', 'domain': 'evil-attendance.monash.edu.my', 'path': '/'}]
+    fake.page_urls.side_effect = lambda: fake.urls
+    fake.run.side_effect = lambda host, script: fake.text if host == 'attendance.monash.edu.my' else None
+
+    def start(url, headless=False, profile=None):
+        fake.started.append((url, headless))
+        return fake
+    clock = [0.0]
+    monkeypatch.setattr(B, 'Browser', start)
+    monkeypatch.setattr(B, 'BROWSER_PROFILE', session / 'browser-profile')
+    monkeypatch.setattr(paths, 'BROWSER_PROFILE', session / 'browser-profile')
+    monkeypatch.setattr(B.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(B.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(H, 'reach', Mock())
+    monkeypatch.setattr(jobs, 'STATUS_FILE', session / 'status.json')
+    (session / 'browser-profile' / 'Default').mkdir(parents=True)
+    return fake
 
 
-def mock_profile(monkeypatch, page):
-    @contextmanager
-    def profile(headless=False):
-        assert headless is True
-        yield Context(page)
-    monkeypatch.setattr(A, 'persistent_browser', profile)
+def test_the_shared_sign_in_brings_attendance_back(window):
+    """和 Moodle 用同一个登录窗口：Okta 还认得它的话，考勤在后台就能登回去，只留下考勤网站自己的 cookie。"""
+    assert S.renew()['status'] == 'recovered' and window.started == [(A.ORIGIN + '/student/Default.aspx', True)]
+    state = json.loads(A.STATE_FILE.read_text())
+    assert state == {'cookies': [{'name': 'StudentFedAuth', 'value': 'synthetic-app', 'expires': -1, 'httpOnly': True, 'sameSite': 'Lax', **PORTAL}], 'origins': []}
+    assert 'okta' not in A.STATE_FILE.read_text() and S.read_status()['status'] == 'recovered'
+    window.close.assert_called_once()
 
 
-def test_sso_recovery_exports_only_portal_application_state(session, monkeypatch):
-    (session / 'attendance-browser').mkdir()
-    mock_profile(monkeypatch, Page())
-    assert S.renew()['status'] == 'recovered'
-    exported = json.loads(A.STATE_FILE.read_text())
-    assert [c['name'] for c in exported['cookies']] == ['application']
-    assert [o['origin'] for o in exported['origins']] == [A.ORIGIN]
-    assert S.read_status()['status'] == 'recovered'
+def test_signing_in_opens_a_window_only_when_it_has_to(window, session):
+    assert A.login() == {'status': 'connected', 'saved': True} and [quiet for _, quiet in window.started] == [True]
+    window.urls, window.started = ['https://monashuni.okta.com/app'], []
+
+    def person():                                                       # 后台那次放弃以后，用户在窗口里登录
+        if len(window.started) == 2:
+            window.urls = [A.ORIGIN + '/student/Default.aspx']
+        return window.urls
+    window.page_urls.side_effect = person
+    assert A.login()['saved'] and [quiet for _, quiet in window.started] == [True, False]
+    assert B.okta_since(0) and S.read_status()['status'] == 'authenticated'
+    (session / 'browser-profile' / 'Default').rmdir()                   # 从没登录过学校，不用先试
+    window.started = []
+    assert A.login()['saved'] and [quiet for _, quiet in window.started] == [False]
 
 
-def test_mfa_required_preserves_previous_application_state(session, monkeypatch):
-    (session / 'attendance-browser').mkdir()
+@pytest.mark.parametrize('urls, text', [(['https://monashuni.okta.com/app'], ''), ([A.ORIGIN + '/student/Default.aspx'], 'Your session has expired'),
+                                        ([A.ORIGIN + '/student/Default.aspx'], None), (['https://attendance.monash.edu.my.example.edu/student/'], 'Attendance')])
+def test_mfa_required_preserves_previous_application_state(window, urls, text):
     A.STATE_FILE.write_text('old application state')
-    mock_profile(monkeypatch, Page(authenticated=False))
-    times = iter([0, 0.1, 2])
-    monkeypatch.setattr(S.time, 'monotonic', lambda: next(times))
-    with pytest.raises(A.AttendanceAuthError, match='MFA'):
-        S.renew(timeout=1)
+    window.urls, window.text = urls, text
+    with pytest.raises(A.AttendanceAuthError):
+        S.renew(timeout=20)
     assert A.STATE_FILE.read_text() == 'old application state'
+    window.close.assert_called_once()
+
+
+def test_no_network_is_not_a_failed_sign_in(window):
+    H.reach.side_effect = urllib.error.URLError('no network')
+    with pytest.raises(urllib.error.URLError):
+        A.login()
+    assert not window.started and S.read_status() == {}
+
+
+def test_a_sign_in_elsewhere_ends_the_cooldown(window):
+    """要本人登录以后一小时内不再试。可是刚在 Moodle 的登录窗口里登录过的话，马上就能登回去。"""
+    window.urls = ['https://monashuni.okta.com/app']
+    assert S.maintain()['status'] == 'needs_login' and S.maintain()['checked'] is False and len(window.started) == 1
+    window.urls = [A.ORIGIN + '/student/Default.aspx']
+    B._okta_is_back()
+    assert S.maintain()['status'] == 'recovered' and len(window.started) == 2
+
+
+def test_another_sign_in_in_progress_is_not_an_expired_one(window, session):
+    with file_lock(session / 'login-window.lock', timeout=0):
+        with pytest.raises(B.LoginBusy):
+            S.maintain()
+    assert S.read_status() == {} and not window.started
+
+
+@pytest.mark.parametrize('answer, error', [
+    (urllib.error.URLError('no network'), urllib.error.URLError), (urllib.error.URLError(ssl.SSLCertVerificationError('chain')), None),
+    (urllib.error.HTTPError(A.ORIGIN, 302, 'Found', {}, None), None), (None, None)])
+def test_reaching_the_portal(monkeypatch, answer, error):
+    monkeypatch.setattr(H, '_opener', lambda: Mock(open=Mock(side_effect=answer)))
+    if error:
+        with pytest.raises(error):
+            H.reach()
+    else:
+        H.reach()
 
 
 def test_materials_mode_cannot_recover_personal_sessions(session, monkeypatch):

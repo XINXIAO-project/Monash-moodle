@@ -24,12 +24,11 @@ from email.utils import parsedate_to_datetime
 from http.cookies import CookieError, SimpleCookie
 
 from . import htmldom
-from .attendance import ORIGIN, STATE_FILE, AttendanceAuthError, CACHE_FILE
+from .attendance import LOGIN_CLUE, ORIGIN, STATE_FILE, AttendanceAuthError, CACHE_FILE
 from .paths import ensure_private_dir, write_secret
 
 UNITS = ORIGIN + "/student/Units.aspx"
 HOME_PAGE = ORIGIN + "/student/Default.aspx"
-LOGIN_CLUE = re.compile(r"sign in to|登录您的帐户|session.*expired", re.I)
 
 
 class FastPathUnavailable(RuntimeError):
@@ -77,6 +76,21 @@ def _tls() -> ssl.SSLContext:
     return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
 
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=_tls()))
+
+
+def reach() -> None:
+    """连不上门户就抛 URLError。登录之前先看一眼，免得开一个打不开网页的窗口，还要等它超时。"""
+    try:
+        _opener().open(HOME_PAGE, timeout=15).close()
+    except urllib.error.HTTPError as e:                      # 没登录时会跳去登录页，说明连得上
+        e.close()
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):        # 证书的事浏览器自己会补，见 _tls
+            raise
+
+
 def fetch(url: str) -> tuple[str, list[str]]:
     """带 cookie GET 一个门户页面，返回 (HTML, Set-Cookie 列表)。跳去登录页就当登录过期。
 
@@ -100,9 +114,8 @@ def _get(url: str) -> tuple[str, list[str]]:
         "Cookie": "; ".join(f"{c['name']}={c['value']}" for c in cookies),
         "User-Agent": "Mozilla/5.0 (woban)",
     })
-    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=_tls()))
     try:
-        with opener.open(request, timeout=30) as response:
+        with _opener().open(request, timeout=30) as response:
             body = response.read(8 * 1024 * 1024).decode(response.headers.get_content_charset() or "utf-8", "replace")
             set_cookies = response.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as e:

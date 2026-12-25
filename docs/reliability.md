@@ -47,9 +47,11 @@ failures. GETs and explicitly allowed read/session AJAX calls retry at most twic
 form submissions are never automatically replayed. A failed keepalive caused by
 a temporary connection error retries after one minute. After a real session
 expiry, background recovery tries the remembered dedicated browser profile
-without opening a window. Attempts have a shared 15-minute cooldown; if MFA is
-needed, status shows `needs_login`. Run `monash login`, or explicitly request the
-MCP login tool. Disable automatic recovery with:
+without opening a window. OnTrack and attendance use the same profile, so one
+sign-in covers all three ([ADR 0012](adr/0012-one-sign-in.md)). Attempts have a
+shared 15-minute cooldown; if MFA is needed, status shows `needs_login`. Run
+`monash login`, or explicitly request the MCP login tool. Once someone has signed
+in there, the others are tried again at once. Disable automatic recovery with:
 
 ```bash
 monash config auto_relogin false

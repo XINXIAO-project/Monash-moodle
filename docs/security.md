@@ -12,7 +12,7 @@ a copy of Ed posts. What is read, where it goes and how to delete it is in the
 | What could go wrong | What stops it |
 | --- | --- |
 | A sign-in is sent to another website | [Section 1](#1-each-sign-in-goes-only-to-its-own-site) |
-| The sign-in window gives away more than the Moodle session | [Section 2](#2-the-sign-in-window) |
+| The sign-in window, or the one university pages open in, gives away more than it should | [Section 2](#2-the-sign-in-window) |
 | Another user of the computer reads the secrets | [Section 3](#3-secrets-on-disk) |
 | Something is submitted, posted or sent by mistake | [Section 4](#4-reading-only-and-asking-before-the-rest) |
 | Text in a file or post tells an AI app to open private files | [Section 5](#5-files-an-ai-app-can-open) |
@@ -47,15 +47,35 @@ Tests in `tests/test_security.py`: `test_cookie_goes_to_moodle_but_not_to_the_cl
 
 - It is a browser window with a profile of its own (`BROWSER_PROFILE`). The student's usual browser and
   its cookies are never opened. Passwords are typed into the university's page, and Woban does not see them.
-- Only the cookies Moodle itself needs are taken (`browser_login.KEEP`), and only for Moodle's domain.
+- Moodle, OnTrack and attendance share this window ([ADR 0012](adr/0012-one-sign-in.md)), and each gets
+  only its own cookies. For Moodle these are the ones it needs (`browser_login.KEEP`).
   `_domain_matches` compares whole parts of the name, so `learning.monash.edu.evil.example` does not match.
+- Okta's sign-in stays in the window's folder, where the browser keeps it. Woban does not read or copy
+  it, and cannot make it last longer than the university allows. No password is stored and no Okta
+  Verify prompt is answered. Woban ticks **Keep me signed in**, tells the student, and does not tick it
+  again once it is unticked.
 - On macOS and Linux the window is controlled through a pipe, which other programs cannot reach. On
   Windows this needs a port, see [What remains](#what-remains).
+
+University pages that the student opens from the pet get a window with another folder (`site_window.py`):
+
+- Woban puts in its own sign-ins for Moodle and, if they are connected, OnTrack and attendance. Each
+  cookie is for exactly one host, over HTTPS only, and hidden from scripts.
+- Only `https` addresses on exactly these hosts open there. All others open in the usual browser.
+- The window the student sees has no debugging port or pipe, so no program can control it, Woban included.
+- A note in the folder (`woban.json`) says which sign-ins were put in. It holds fingerprints, not cookies.
+- Disconnecting a service takes its sign-in out again. Choosing the usual browser in Settings deletes the folder.
 
 Tests in `tests/test_security.py`: `test_login_window_uses_its_own_private_profile`,
 `test_login_window_keeps_only_moodle_cookies`,
 `test_pipe_cdp_talks_to_a_real_browser_without_opening_a_port` (skipped without a Chromium browser),
-`test_closing_the_login_window_is_a_clear_failure`. Also
+`test_closing_the_login_window_is_a_clear_failure`. In `tests/test_site_window.py`:
+`test_a_session_sign_in_survives_closing_the_login_window` and
+`test_keep_me_signed_in_is_ticked_until_the_user_unticks_it` (both with a real browser),
+`test_only_the_sites_own_sign_ins_are_taken`, `test_which_addresses_open_there`,
+`test_the_sign_in_is_put_in_once_and_the_window_has_no_debugging_port`,
+`test_a_disconnected_site_is_taken_out_again`, `test_nothing_is_kept_when_the_window_is_not_used`. Also
+`tests/test_attendance_session.py::test_the_shared_sign_in_brings_attendance_back`,
 `tests/test_sync_robustness.py::test_cookie_domain_must_match_on_a_dot_boundary` and
 `tests/test_cdp.py::test_only_local_connections`.
 
@@ -214,7 +234,10 @@ Tests: `tests/test_student_tools.py::test_bundled_google_app_is_a_desktop_client
 ## What remains
 
 - **Windows, during sign-in:** the window is controlled through a random port on `127.0.0.1`. While it is
-  open, another program on the same computer could connect to it.
+  open, another program on the same computer could connect to it. The same goes for the second or two in
+  which Woban signs in again in the background or puts a sign-in into the window for university pages.
+- **The two browser folders:** they hold working sign-ins, like the folder of any browser. The browser
+  encrypts them for the student's account on the computer, but programs that run as the student can use them.
 - **Windows, secrets:** they rely on the permissions of the user's folder.
 - **PDF size:** a PDF is read whatever its size, because slides with pictures are often over 30 MB. Course
   files come from teachers, so the risk is small.

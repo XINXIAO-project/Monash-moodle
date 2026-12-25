@@ -237,6 +237,15 @@ def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False
         _unlock()
 
 
+def surely_alive() -> bool:
+    """上次续期时说的剩余时间还没用完，会话肯定还在，不用再去问 Moodle。"""
+    session = read_status().get("session") or {}
+    try:
+        return session.get("state") == "valid" and datetime.fromisoformat(session["checked_at"]).timestamp() + session["time_remaining"] - 60 > time.time()
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def keepalive() -> int | None:
     """给 Moodle 会话续期一次（会话空闲 4 小时就过期）。返回剩余秒数。"""
     left = MoodleClient().touch()

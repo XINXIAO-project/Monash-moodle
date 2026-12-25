@@ -51,7 +51,7 @@ small,.soft{color:var(--soft)}small{font-size:14px}.late{color:var(--late);font-
 .days a:hover{background:var(--wash)}.days span{display:block;font-size:14px;color:var(--soft)}
 .days b{display:block;font-size:20px;line-height:1.3}.days i{display:block;height:7px;margin-top:4px;border-radius:2px;background:var(--c)}
 .group{display:grid;grid-template-columns:96px minmax(0,1fr);gap:4px 20px;padding:14px 0;border-top:1px solid var(--rule)}
-.days+.group{border-top:0}
+.days+.group{border-top:0}p.group{display:block}
 .drafts{margin-bottom:24px}.group h3{font-size:16px;line-height:1.5}.group h3 small{display:block;font-weight:400}
 .line{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;width:100%;padding:7px 8px;margin:0 -8px;border:0;border-radius:4px;background:none;text-align:left;text-decoration:none;overflow-wrap:anywhere}
 a.line,button.line{cursor:pointer}a.line:hover,button.line:hover{background:var(--wash)}a.line:hover .t,button.line:hover .t{text-decoration:underline;text-underline-offset:3px}
@@ -125,7 +125,7 @@ if(y!==null&&!location.hash&&!/[?&]said=/.test(location.search))scrollTo(0,+y);
 const busy=(el,ms)=>{if(el){el.classList.add('busy');root.classList.add('wait');setTimeout(()=>{el.classList.remove('busy');root.classList.remove('wait')},ms)}};
 addEventListener('submit',e=>{sessionStorage.setItem(key,scrollY);busy(e.submitter,/(open|folder)$/.test(e.target.action)?900:20000)});
 addEventListener('click',e=>{const a=e.target.closest('a');if(a&&!a.target&&!a.hash)busy(a,20000)});
-addEventListener('click',e=>{const a=e.target.closest('a[target]'),f=document.getElementById('out');if(f&&a&&/^https?:/.test(a.getAttribute('href'))){e.preventDefault();f.elements.url.value=a.getAttribute('href');f.submit()}});
+addEventListener('click',e=>{const a=e.target.closest('a[target]'),f=document.getElementById('out');if(f&&a&&/^https?:/.test(a.getAttribute('href'))){e.preventDefault();f.elements.url.value=a.getAttribute('href');f.elements.back.value=location.pathname+location.search;busy(a,900);f.submit()}});
 addEventListener('pageshow',()=>{root.classList.remove('wait');document.querySelectorAll('.busy').forEach(x=>x.classList.remove('busy'))});
 document.querySelectorAll('.set select').forEach(s=>{s.nextElementSibling.hidden=true;s.addEventListener('change',()=>s.form.requestSubmit())});"""
 CSP = ("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; "
@@ -142,7 +142,7 @@ WORDS = {
         "replies_n": "{n} 个帖子有新回复", "replies_more": "另外 {n} 个帖子有新回复", "replies_old": "{n} 个旧帖子，你看过以后又有人回复", "more_new": "还有 {n} 个新的", "looked": "看过的 {n} 个", "no_replies": "没有新回复",
         "no_files": "这 {d} 天没有新课件", "no_news": "这 {d} 天没有新公告", "no_news_out": "登录 Moodle 以后才查得到新公告", "lessons": "还没做完的 Ed 课", "changed": "截止日期改过", "nothing_new": "这几天没有新的",
         "out": "Moodle 登录过期了", "out_do": "登录以后，截止日期和作业才是最新的。", "sign_in": "登录 Moodle",
-        "signing": "登录窗口已经打开", "signing_do": "在那个窗口里登录 Monash。登录好以后窗口会自己关掉，这一页也会自己更新。",
+        "signing": "登录窗口已经打开", "signing_do": "在那个窗口里登录 Monash。“保持登录”已经替你勾好，公用的电脑上请取消。登录好以后窗口会自己关掉，这一页也会自己更新。",
         "never": "还没同步过课件", "never_do": "第一次用的话，跟着引导走一遍，几分钟就好。", "guide": "打开引导",
         "searching": "“{q}”的搜索结果", "s_none": "没找到。换个词试试，英文课件用英文搜更容易找到。", "s_empty": "输入一个词，课件正文、文件名和 Ed 帖子一起找。",
         "s_files": "文件名", "s_text": "课件正文", "s_ed": "Ed 帖子", "all": "所有课",
@@ -173,6 +173,7 @@ WORDS = {
         "joined": "已接好。重新打开那个软件，就可以问它“这周我有什么要交的”。", "join_quit": "Claude 还开着。先完全退出它（右下角托盘图标，右键，Quit），再点一次“接上”。",
         "join_bad": "没能自动接上，它的配置文件和预期的不一样。", "gone": "这个文件不在了，可能被老师换过。同步一次再试。",
         "s_account": "账号和课程", "s_moodle_ok": "已登录，用着桌宠会自动保持", "s_moodle_no": "没有登录", "s_moodle_again": "重新登录",
+        "s_pages": "学校网页在哪里打开", "s_pages_do": "窝伴的窗口已经登录好，不用再过 Okta。", "s_pages_ours": "窝伴的窗口", "s_pages_usual": "平时的浏览器",
         "s_ed_ok": "已连接", "s_ed_no": "没有连接", "s_ed_off": "已设为不用", "s_ed_change": "换令牌", "s_units": "我的课", "s_units_none": "还没选",
         "s_sync": "同步", "s_auto": "自动同步", "s_auto_do": "桌宠开着时，每小时拿一次新课件和新帖子。", "s_size": "单个文件最大", "s_size_do": "超过的不下载，只留一个链接。",
         "s_any": "不限", "s_video": "下载录像", "s_video_do": "一个录像常常有几百 MB，默认不下。",
@@ -208,7 +209,7 @@ WORDS = {
         "replies_n": "{n} posts with new replies", "replies_more": "{n} more posts with new replies", "replies_old": "{n} older posts with replies since you read them", "more_new": "{n} more new", "looked": "{n} already seen", "no_replies": "No new replies", "no_files": "No new files in the last {d} days",
         "no_news": "No news in the last {d} days", "no_news_out": "Sign in to Moodle to see news", "lessons": "Ed lessons to finish", "changed": "Due date changed", "nothing_new": "Nothing new these days",
         "out": "Moodle sign-in has expired", "out_do": "Sign in to get the latest due dates and assignments.", "sign_in": "Sign in to Moodle",
-        "signing": "The sign-in window is open", "signing_do": "Sign in to Monash there. It closes by itself when you are done, and this page updates by itself.",
+        "signing": "The sign-in window is open", "signing_do": "Sign in to Monash there. “Keep me signed in” is already ticked; untick it on a shared computer. The window closes by itself when you are done, and this page updates by itself.",
         "never": "Your files are not here yet", "never_do": "If this is your first time, the guide takes a few minutes.", "guide": "Open the guide",
         "searching": "Results for “{q}”", "s_none": "Nothing found. Try another word.", "s_empty": "Type a word to search inside your files, file names and Ed posts.",
         "s_files": "File names", "s_text": "Inside files", "s_ed": "Ed posts", "all": "All units",
@@ -239,6 +240,7 @@ WORDS = {
         "joined": "Connected. Reopen that app and ask it “What do I have due this week?”", "join_quit": "Claude is still open. Quit it completely (tray icon, right-click, Quit), then press Connect again.",
         "join_bad": "Could not connect it: its settings file is not in the expected format.", "gone": "This file is no longer here. It may have been replaced. Sync, then try again.",
         "s_account": "Accounts and units", "s_moodle_ok": "Signed in. The pet keeps it that way", "s_moodle_no": "Not signed in", "s_moodle_again": "Sign in again",
+        "s_pages": "Where university pages open", "s_pages_do": "Woban's window is already signed in, so there is no Okta step.", "s_pages_ours": "Woban's window", "s_pages_usual": "My usual browser",
         "s_ed_ok": "Connected", "s_ed_no": "Not connected", "s_ed_off": "Set to not use Ed", "s_ed_change": "Change token", "s_units": "My units", "s_units_none": "None chosen",
         "s_sync": "Sync", "s_auto": "Sync by itself", "s_auto_do": "While the pet is on the desktop, new files and posts arrive every hour.", "s_size": "Largest file", "s_size_do": "Bigger files are not downloaded, only linked.",
         "s_any": "No limit", "s_video": "Download recordings", "s_video_do": "One recording is often several hundred MB, so this is off.",
@@ -329,7 +331,7 @@ class Pages:
                f'<form class="find" action="/search"><input type="search" name="q" value="{esc(query)}" placeholder="{self.t("search_hint")}" '
                f'aria-label="{self.t("search_hint")}"{" autofocus" if current == "search" else ""}><button>{self.t("search")}</button></form></div></header>')
         said = f'<div class="say" role="status"><p>{self.t(self.said)}</p></div>' if self.said else ""
-        away = f'<form id="out" method="post" action="/do/out" hidden><input type="hidden" name="csrf" value="{esc(self.csrf)}"><input type="hidden" name="url"></form>'
+        away = f'<form id="out" method="post" action="/do/out" hidden><input type="hidden" name="csrf" value="{esc(self.csrf)}"><input type="hidden" name="url"><input type="hidden" name="back"></form>'
         return theme.shell(f"{title} · {NAMES[self.lang]}", f"{'' if self.bare else top}<main>{said}{body}</main>{away}<script>{SCRIPT}</script>", self.style + style, self.lang, f"/favicon.ico?look={self.look}")
 
     def head(self, title: str, side: str = "", under: str = "") -> str:
@@ -373,7 +375,7 @@ class Pages:
         return f'<span class="unit" {self.colour(u.key)}>{"".join(f"<i>{esc(c)}</i>" for c in u.codes or (u.key,))}</span>'
 
     def out(self, url: str | None) -> str | None:
-        """外面的网页在平时用的浏览器里开（SCRIPT 交给 /do/out）。只认 http(s)。"""
+        """外面的网页不在这个窗口里开（SCRIPT 交给 /do/out，见 desk.Desk.visit）。只认 http(s)。"""
         return f'href="{esc(url)}" target="_blank" rel="noreferrer"' if url and url.startswith(("https://", "http://")) else None
 
     def _cells(self, course: str | None, title: str, under: str, end: str, more: str) -> str:
@@ -734,6 +736,7 @@ class Pages:
             t("s_account"),
             self._set("Moodle", t("s_moodle_ok") if s["signed_in"] else t("s_moodle_no"), self.button("sign-in", t("s_moodle_again") if s["signed_in"] else t("sign_in"), quiet=s["signed_in"], back="/settings")),
             self._set("Ed", ed, self.go("/ed-token", t("s_ed_change") if s["ed"] == "on" else t("ed_link"), quiet=True)),
+            self._set(t("s_pages"), t("s_pages_do"), self._choose("school_window", "1" if s["school_window"] else "0", [("1", t("s_pages_ours")), ("0", t("s_pages_usual"))], t("s_pages"))),
             self._set(t("s_units"), "\n".join(map(self.full, s["units"])) or t("s_units_none"), self.go("/units", t("change"), quiet=True)),
         ) + more + group(
             t("s_sync"),
