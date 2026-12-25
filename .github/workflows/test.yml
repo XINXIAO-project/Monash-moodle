@@ -1,0 +1,85 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:      # release.yml 发版前先跑一遍
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+      - run: uv sync --python ${{ matrix.python }}
+      - name: ruff（语法错误、未定义的名字、没用的 import）
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: uvx ruff@0.6.9 check src tests
+      - run: uv run pytest -q
+      - name: CLI 能启动
+        run: uv run monash --version
+
+  typecheck:
+    # mypy 只拦新增的类型错误：现有的按文件和错误类型记在 mypy-baseline.json。
+    # 只在一个平台上跑，版本和平台在 pyproject.toml 的 [tool.mypy] 里固定，基线才稳定
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+      - run: uv sync --python 3.12
+      - name: mypy（没有新增错误）
+        run: uv run --with mypy==2.4.1 python scripts/mypy_ratchet.py
+
+  package:
+    # 打出来的包装进一个干净的 venv 能不能用：只在仓库里 uv run 测不出漏打包的文件
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+      - name: 打包并检查内容（及可复现性）
+        shell: bash
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/woban/__init__.py)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          uv build
+          uv run --no-project scripts/check_dist.py dist "$version" --verify-reproducible
+      - name: 装进干净的 venv，跑 --version、help 和 MCP 握手
+        shell: bash
+        run: |
+          uv venv --python 3.10 smoke
+          if [ -d smoke/Scripts ]; then py=smoke/Scripts/python.exe exe=smoke/Scripts/monash.exe; else py=smoke/bin/python exe=smoke/bin/monash; fi
+          uv pip install --python "$py" dist/*.whl
+          "$py" scripts/smoke_test.py "$exe" "$VERSION"
+
+  version-bump:
+    # 版本号不变，装好的窝伴就不会提示更新：改了代码要连版本号一起改
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: 改了 src/ 就要改版本号
+        run: |
+          base=origin/${{ github.base_ref }}
+          if git diff --quiet "$base"...HEAD -- src/; then
+            echo "没改 src/，不用改版本号"; exit 0
+          fi
+          old=$(git show "$base":src/woban/__init__.py | sed -n 's/^__version__ = "\(.*\)"/\1/p')
+          new=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/woban/__init__.py)
+          echo "main: $old  →  这个 PR: $new"
+          python3 -c "import sys; p=lambda v: tuple(int(x) for x in v.split('.')); sys.exit(0 if p('$new') > p('$old') else 1)" \
+            || { echo "::error file=src/woban/__init__.py::改了 src/ 就把 __version__ 加一（修 bug 加最后一位，加功能加中间一位），不然装好的窝伴不会提示更新"; exit 1; }

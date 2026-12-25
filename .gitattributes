@@ -1,0 +1,5 @@
+# 双击运行的文件，换行要合各自系统的规矩（GitHub 下载的压缩包也按这里来）
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.command text eol=lf
+*.sh text eol=lf

@@ -1,0 +1,1044 @@
+"""本地 MCP 服务器（stdio）：让 Claude Desktop / Claude Code 直接查 Moodle 和 Ed。
+
+    monash mcp          # 由 Claude 启动，不用自己跑；monash setup 会帮你把它加进 Claude
+
+只读：不交作业、不做测验、不发帖。唯一会“动”的是 start_monash_login（在你电脑上打开登录窗口）
+和 sync_monash_data（在后台同步）。可选的 Gmail 和考勤工具在 student_tools 里，默认不注册；
+其中改邮箱、提交签到的写操作要在设置里单独打开，每次也要用户看过预览、确认后才执行。
+
+服务器开着的时候（也就是 Claude 开着的时候）在后台做这几件事：
+  * 每 20 分钟给 Moodle 会话续一次期，因为 Moodle 空闲 4 小时就把你踢出去；
+  * 每小时同步一次 Ed 和 Moodle，再更新全文索引；
+  * 用命令行要过邮件副本的话，每 30 分钟更新一次那份副本（gmail_sync_minutes）；
+  * 开了考勤的话，按课表读考勤（attendance_auto），不是每小时都开浏览器。
+后台的输出写进 mcp.log，绝不能写 stdout（stdout 是给 Claude 的协议通道）。
+
+MCP 本身不消耗额度，只有工具返回的内容进上下文才算，所以每个工具的返回都有长度上限。
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import sys
+import threading
+import time
+import traceback
+import zipfile
+from datetime import datetime, timedelta, timezone
+
+from . import __version__, edlib, edquery, help_menu, jobs, textextract, widgets
+from . import features as F
+from .edlib import EdAuthError
+from .moodlelib import COOKIE_FILE, FILES_DIR, MoodleAuthError, MoodleClient, db_connect
+from .paths import HOME, LOG_FILE, ensure_private_dir, load_settings
+from .syncer import course_code, course_folder
+from .untrusted import wrap_untrusted
+
+PROTOCOL = "2025-06-18"
+# 客户端要的版本在这里面就照它的回，不在（比如以后的新版本）就回我们自己的，让客户端决定还连不连
+SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
+MAX_TEXT = 20000
+MAX_OUT = 60000
+ED_CURSOR = "mcp"      # 和命令行的游标（cli）分开记
+TEXT_EXT = {".txt", ".md", ".py", ".hs", ".ts", ".js", ".java", ".c", ".cpp", ".h", ".sh", ".sql", ".csv",
+            ".json", ".mzn", ".dzn", ".r", ".rmd", ".html", ".css", ".yaml", ".yml", ".toml", ".ipynb"}
+
+from .mcp_catalog import (  # noqa: F401
+    ED_TOOLS,
+    INSTRUCTIONS,
+    LEGACY_TOOL_ALIASES,
+    PARAM_HELP,
+    STATUS,
+    TOOL_DEFS,
+    B,
+    I,
+    S,
+)
+
+
+
+# ---------------------------------------------------------------- 日志
+
+_out_lock = threading.Lock()
+_stdio = {"on": False}     # 只有真在 stdio 上跑时才往 stdout 发通知，测试里直接调 handle 不发
+
+
+def _write(message: dict) -> None:
+    """stdout 是协议通道；后台线程也会发通知，所以写的时候要加锁，免得两条消息搅在一起。"""
+    with _out_lock:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def notify_tools_changed() -> None:
+    """接上邮箱或考勤以后工具变多了，告诉 AI 软件重新拉一次工具列表。"""
+    if _stdio["on"]:
+        _write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+
+
+def log(msg: str) -> None:
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
+            LOG_FILE.replace(LOG_FILE.with_suffix(".log.1"))
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- Moodle 客户端
+
+_client: MoodleClient | None = None
+_client_stamp: float | None = None
+
+
+def client() -> MoodleClient:
+    """重新登录后 cookie 文件会变，这时换一个新客户端，别拿着旧会话一直报过期。"""
+    global _client, _client_stamp
+    try:
+        stamp = COOKIE_FILE.stat().st_mtime
+    except OSError:
+        stamp = None
+    if _client is None or stamp != _client_stamp:
+        _client = MoodleClient()
+        _client_stamp = stamp
+    return _client
+
+
+def _client_or_none() -> MoodleClient | None:
+    try:
+        return client()
+    except MoodleAuthError:
+        return None
+
+
+def _courses() -> list[dict]:
+    return client().courses()
+
+
+def _course(ref: str) -> dict:
+    return F.find_course(_courses(), ref)
+
+
+def _tracked_or_current() -> list[dict]:
+    """跟踪的课；从没选过就是本学期的课（和 monash sync 用的同一套规则）。"""
+    con = db_connect()
+    try:
+        return jobs.tracked_courses(con, jobs.load_courses(client(), con))
+    finally:
+        con.close()
+
+
+def _clip(text: str, limit: int, offset: int = 0) -> str:
+    part = text[offset:offset + limit]
+    if offset + limit < len(text):
+        part += f"\n\n[还有 {len(text) - offset - limit} 字符未显示，用 offset={offset + limit} 继续读]"
+    return part
+
+
+# ---------------------------------------------------------------- 后台：登录、同步、续期
+
+_login = {"running": False, "result": None, "error": None}
+_sync_thread: threading.Thread | None = None
+
+
+def _run_login():
+    from .browser_login import LoginFailed, ensure_login
+    try:
+        r = ensure_login(log=log)
+        _login.update(result=r, error=None)
+        log(f"登录成功，会话还剩 {r.get('time_remaining')} 秒")
+        start_sync()
+    except (LoginFailed, OSError) as e:
+        _login.update(error=str(e))
+        log(f"登录失败：{e}")
+    finally:
+        _login["running"] = False
+
+
+def start_sync() -> bool:
+    global _sync_thread
+    if _sync_thread and _sync_thread.is_alive():
+        return False
+    _sync_thread = threading.Thread(target=_safe_sync, name="sync", daemon=True)
+    _sync_thread.start()
+    return True
+
+
+def _start_get_skipped(wanted: str) -> str:
+    """补下 list_files(skipped=true) 里挑中的文件。和同步共用一个后台线程，不会两边一起写课程目录。"""
+    global _sync_thread
+    from . import skipped as SK
+    con = db_connect()
+    try:
+        picked = SK.pick(SK.list_skipped(con), [w for w in re.split(r"[,\s]+", wanted) if w])
+    finally:
+        con.close()
+    if _sync_thread and _sync_thread.is_alive():
+        return "正在同步，等它跑完再补下（get_monash_status 看进度）"
+    SK.check_space(picked)
+
+    def work():
+        c = db_connect()
+        try:
+            with jobs.sync_lock():
+                res = SK.fetch(MoodleClient(), c, picked, log=log)
+            log(f"补下完成：{len(res['downloaded'])} 个，失败 {len(res['failed'])} 个")
+        except Exception:  # noqa: BLE001
+            log("补下出错：\n" + traceback.format_exc())
+        finally:
+            c.close()
+    _sync_thread = threading.Thread(target=work, name="get-skipped", daemon=True)
+    _sync_thread.start()
+    names = "、".join(r["path"].rsplit("/", 1)[-1] for r in picked[:5]) + ("等" if len(picked) > 5 else "")
+    return f"已在后台补下 {len(picked)} 个文件（{names}），不受大小上限限制；下好后 list_files 能看到"
+
+
+def _safe_sync():
+    try:
+        st = jobs.sync_all(log=log)
+        log(f"同步完成：{json.dumps(st.get('errors') or {}, ensure_ascii=False)}")
+    except Exception:  # noqa: BLE001
+        log("同步出错：\n" + traceback.format_exc())
+
+
+def _ed_hint() -> str:
+    if load_settings().get("use_ed", True):
+        return ""
+    return "这位用户的课不用 Ed，Ed 的工具没有注册；回答时不要提 Ed，也不要建议设置 Ed 令牌。"
+
+
+def _student_hint(tools: dict) -> str:
+    """开了 Gmail 或考勤时补几句：查学校邮件用本服务，写操作先预览再确认。"""
+    out = ""
+    if "get_gmail_inbox_todo" in tools:
+        out += ("本服务连着用户的 Monash 学校邮箱。用户问“我的邮箱/邮件/有什么要处理的/学校发的邮件”时，"
+                "优先用本服务的 get_gmail_inbox_todo 和 search_gmail_cache（附件用 gmail_read_attachment 读），"
+                "不要改用其他通用 Gmail 连接器，"
+                "除非用户明确说的是别的邮箱。默认只读收件箱里最新的 5 封，每次直接从 Gmail 读，不存在电脑上；"
+                "要找更早的邮件，请用户去 Gmail 里搜。")
+    if "attendance_overview" in tools:
+        out += ("问签到/考勤先用 attendance_overview 看已保存的记录；要最新的用 attendance_sync，"
+                "找签到码用 attendance_find_codes（从 Moodle、Ed"
+                + ("、学校邮件" if "get_gmail_inbox_todo" in tools else "")
+                + " 里找，候选码要给用户核对）。这几个返回 job_id，用 student_job_status 查结果。"
+                "登录过期请用户在终端运行 monash attendance login。")
+    if "ontrack_units" in tools:
+        out += ("问 OnTrack 任务进度、任务书或未读导师回复用 ontrack_units、ontrack_tasks、ontrack_task_sheet、"
+                "ontrack_chats（均只读，不标已读）；登录过期请用户在终端运行 monash ontrack login。")
+    if "execute_student_action" in tools:
+        out += ("邮箱、考勤和 OnTrack 写操作先用对应的 prepare 工具拿到完整预览，原样给用户看；用户明确确认这一项后才调 "
+                "execute_student_action（user_confirmed=true）。不能自己替用户确认，结果未知时不要重试，先去核对实际状态。")
+    return out
+
+
+def _update_hint() -> str:
+    from . import update_check
+    msg = update_check.notice()
+    return f"（{msg}，合适的时候提醒用户一次。）" if msg else ""
+
+
+def _background():
+    """Claude 开着的时候：按设置定时同步、给 Moodle 续期。"""
+    settings = load_settings()
+    every_sync = max(0.25, float(settings.get("auto_sync_hours") or 1)) * 3600
+    every_touch = max(5, int(settings.get("keepalive_minutes") or 20)) * 60
+    time.sleep(5)       # 先让 Claude 把握手做完
+    last_touch = 0.0
+    while True:
+        try:
+            last_touch = _background_tick(every_sync, every_touch, last_touch)
+        except Exception:  # noqa: BLE001
+            # 这个线程一死，后台同步和续期就停到 Claude 重启为止，所以出什么错都只记日志
+            log("后台任务出错：\n" + traceback.format_exc())
+        time.sleep(60)
+
+
+def _background_tick(every_sync: float, every_touch: float, last_touch: float) -> float:
+    """后台循环的一轮。返回更新后的“上次续期时间”。"""
+    from . import update_check
+    if update_check.enabled():
+        update_check.refresh()          # 自己控制频率：一天最多真查一次
+    if jobs.hours_since_sync() * 3600 >= every_sync:
+        start_sync()
+    if not load_settings().get("materials_only"):
+        start_mail_sync()
+        start_attendance_work()
+    if not load_settings().get("materials_only") and time.time() - last_touch >= every_touch:
+        last_touch = time.time()
+        try:
+            jobs.keepalive()
+        except MoodleAuthError:
+            from . import session_recovery
+            session_recovery.start(log)
+        except Exception as e:  # noqa: BLE001
+            jobs.update_status({"session": {"alive": None, "state": "network_error", "checked_at": jobs.now_iso()}})
+            log(f"续期失败：{type(e).__name__}")
+            last_touch -= max(0, every_touch - 60)  # 临时断网一分钟后重试
+    return last_touch
+
+
+_mail = {"thread": None, "next": 0.0, "auth_logged": False}
+
+
+def start_mail_sync() -> bool:
+    """平时不存邮件，没有要做的。用命令行要过邮件副本的，定时更新那份副本（gmail_sync_minutes，0=不同步）。另开线程，不耽误 Moodle 续期。"""
+    settings = load_settings()
+    minutes = float(settings.get("gmail_sync_minutes") or 0)
+    if settings.get("materials_only") or not settings.get("gmail_enabled") or minutes <= 0 or time.time() < _mail["next"]:
+        return False
+    if _mail["thread"] and _mail["thread"].is_alive():
+        return False
+    from . import gmail
+    _mail["next"] = time.time() + minutes * 60
+    if not gmail.mirrored():
+        return False
+    _mail["thread"] = threading.Thread(target=_sync_mail, name="gmail-sync", daemon=True)
+    _mail["thread"].start()
+    return True
+
+
+def _sync_mail():
+    if load_settings().get("materials_only"):
+        return
+    from . import gmail
+    store = gmail.Store()
+    try:
+        client = gmail.Client()
+        result = gmail.sync(client, store, query=store.state("query"), page_limit=3)
+        if result["status"] == "more_pending":
+            _mail["next"] = 0.0     # 初次下载还没完，下一轮（约一分钟后）接着下
+        elif result["status"] == "ok":
+            gmail.sync_attachments(client, store, limit=5)   # 附件正文进全文搜索，每轮几封
+        _mail["auth_logged"] = False
+        log(f"邮件同步：{result['status']}，处理 {result.get('processed', 0)} 条")
+    except gmail.GmailAuthError as e:
+        # 授权失效时每轮都会失败，日志只记第一次，等用户重新 monash gmail login
+        if not _mail["auth_logged"]:
+            log(f"邮件同步要重新授权：{e}")
+            _mail["auth_logged"] = True
+    except Exception as e:  # noqa: BLE001
+        log(f"邮件同步失败（已下载的页都保存了，下一轮接着下）：{e}")
+    finally:
+        store.close()
+
+
+_attendance = {"thread": None, "last_keepalive": 0.0, "auth_logged": False}
+
+
+def start_attendance_work() -> str | None:
+    """开了考勤时：到了课表上的时间点就读一次（attendance_auto.due），否则按设置轻量续期。"""
+    settings = load_settings()
+    if settings.get("materials_only") or not settings.get("attendance_enabled"):
+        return None
+    if _attendance["thread"] and _attendance["thread"].is_alive():
+        return None
+    from datetime import datetime as _dt
+    from . import attendance, attendance_auto
+    work = None
+    if settings.get("attendance_auto_sync", True):
+        found = attendance_auto.due(attendance._load()["records"], attendance_auto.last_auto_run(),
+                                    _dt.now(attendance.TZ))
+        if found:
+            attendance_auto.mark_auto_run()   # 先记下，失败了也不会每分钟重试
+            reason, days = found
+            work = ("sync", lambda: attendance.sync(days), reason)
+    minutes = float(settings.get("attendance_keepalive_minutes") or 0)
+    if work is None and minutes > 0 and time.time() - _attendance["last_keepalive"] >= minutes * 60:
+        _attendance["last_keepalive"] = time.time()
+        work = ("keepalive", attendance.maintain, "keepalive")
+    if work is None:
+        return None
+    _attendance["thread"] = threading.Thread(target=_attendance_job, args=work, name="attendance", daemon=True)
+    _attendance["thread"].start()
+    return work[0]
+
+
+def _attendance_job(kind, fn, reason):
+    if load_settings().get("materials_only"):
+        return
+    from .attendance import AttendanceAuthError
+    try:
+        result = fn()
+        if result.get("status") == "needs_login":
+            if not _attendance["auth_logged"]:
+                log("考勤需要人工登录/MFA：monash attendance login；后台将减少重试")
+                _attendance["auth_logged"] = True
+            return
+        _attendance["auth_logged"] = False
+        log(f"考勤{'读取' if kind == 'sync' else '续期'}（{reason}）：{result.get('method', '')} 成功")
+    except AttendanceAuthError as e:
+        if not _attendance["auth_logged"]:
+            log(f"考勤要重新登录：{e}")
+            _attendance["auth_logged"] = True
+    except Exception as e:  # noqa: BLE001
+        log(f"考勤{'读取' if kind == 'sync' else '续期'}失败：{e}")
+
+
+# ---------------------------------------------------------------- 管理工具
+
+def t_status(args):
+    if args.get("full"):
+        from . import doctor
+        # Claude Code 那项要起一个 claude 子进程，最多 20 秒，在这里没必要
+        return doctor.run(skip=("check_claude_code",))
+    st = jobs.read_status()
+    moodle = {"logged_in": False}
+    try:
+        c = client()
+        left = c.time_remaining()
+        moodle = {"logged_in": True, "time_remaining_min": (left or 0) // 60}
+    except MoodleAuthError as e:
+        moodle["problem"] = str(e)
+        moodle["calendar_fallback"] = bool(F.load_calendar_url())
+    ed = {"token_set": jobs.have_ed_token()}
+    try:
+        con = edlib.db_connect()
+        ed["tracked_courses"] = [edquery._short_code(r["code"]) for r in
+                                 con.execute("SELECT code FROM courses WHERE tracked=1")]
+        con.close()
+    except Exception:  # noqa: BLE001
+        pass
+    from . import update_check
+    return {"moodle": moodle, "ed": ed, "last_sync": st.get("last_sync"), "sync_errors": st.get("errors"),
+            "sync_state": st.get("sync_state"), "last_complete_sync": st.get("last_complete_sync"),
+            "session_recovery": st.get("session"),
+            "update_available": update_check.available(), "update": update_check.info(),
+            "syncing": bool(_sync_thread and _sync_thread.is_alive()),
+            "login_window": {"running": _login["running"], "last_error": _login["error"]},
+            "files_dir": str(FILES_DIR), "version": __version__}
+
+
+def t_login(args):
+    from .browser_login import session_ok
+    if _login["running"]:
+        return "登录窗口已经开着了，请用户在窗口里完成登录。"
+    if session_ok():
+        return "Moodle 已经是登录状态，不用重新登录。"
+    _login.update(running=True, error=None)
+    threading.Thread(target=_run_login, name="login", daemon=True).start()
+    return ("正在用户电脑上打开 Moodle 登录窗口（如果 Okta 还记得登录，会在后台自动完成、不弹窗）。"
+            "请用户在窗口里登录 Monash，完成后窗口会自动关闭，并开始同步。"
+            "告诉用户登录好之后说一声，再调用 get_monash_status 确认。")
+
+
+def t_connect_service(args):
+    """在 AI 里接上学校邮箱或考勤：装组件、打开登录窗口都在后台做，用户不用开终端。"""
+    from . import service_setup
+    service = args.get("service")
+    if service not in service_setup.NAMES:
+        raise ValueError("service 只能是 gmail（学校邮箱）或 attendance（考勤）")
+    name = service_setup.NAMES[service]
+    current = service_setup.status()
+    if current.get("service") == service and (current["running"] or current.get("result") or current.get("error")):
+        if current["running"]:
+            return f"{name}正在接入：{current['step']}。请用户按提示操作，过一会儿再调用本工具看进度。"
+        if current.get("error"):
+            return f"{name}没接上：{current['error']}。可以再调用一次重试。"
+        return (f"{name}已经接好了，第一次同步在后台进行。新功能如果还没出现，请用户重启一下 AI 软件。")
+    if service_setup.already_connected(service, load_settings()):
+        return f"{name}已经接好了，不用重新登录。"
+    service_setup.start(service, bool(args.get("read_only")), after=_after_connect)
+    return (f"正在用户电脑上接入{name}：缺的组件会自动安装（第一次要几分钟），然后会打开登录窗口，"
+            "请用户在窗口里登录 Monash 账号（Okta + MFA），授权页提示“未经验证的应用”时点“高级”再点“继续”。"
+            "告诉用户登录好之后说一声，再调用本工具看进度。不要让用户把密码或验证码发到聊天里。")
+
+
+def _after_connect(service: str) -> None:
+    """接好以后马上同步一次，再告诉 AI 软件工具列表变了。"""
+    if service == "gmail":
+        _mail["next"] = 0.0
+        start_mail_sync()
+    else:
+        try:
+            from . import attendance
+            attendance.sync(7)
+        except Exception as e:  # noqa: BLE001
+            log(f"考勤第一次读取失败：{e}")
+    notify_tools_changed()
+
+
+def t_sync(args):
+    if args.get("get_skipped"):
+        return _start_get_skipped(str(args["get_skipped"]))
+    if start_sync():
+        return "已在后台开始同步（第一次可能要几分钟）。之后用 get_monash_status 看结果。"
+    return "已经在同步了，稍后用 get_monash_status 看结果。"
+
+
+# ---------------------------------------------------------------- Moodle 工具
+
+NEW_FILES = 30                        # 给 AI 的待办里最多列这么多新课件：老师一次传一大批的时候，别把对话塞满
+
+
+def t_todo(args):
+    out = study_todo(int(args.get("days", 7)))
+    if len(out["new_files"]) > NEW_FILES:
+        out["new_files_total"], out["new_files"] = len(out["new_files"]), out["new_files"][:NEW_FILES]
+    return out
+
+
+def study_todo(days: int = 7) -> dict:
+    """完整的待办。桌宠用的也是这一份。"""
+    from . import todo
+    c = _client_or_none()
+    try:
+        courses = _tracked_or_current() if c else []
+    except MoodleAuthError:
+        courses = []
+    from . import update_check
+    out = todo.build(c, courses, days)
+    if (update := update_check.info()):
+        out["update"] = update      # 面板顶部显示成横幅，带上作者写的更新说明
+    return out
+
+
+def t_courses(args):
+    """两边的课一起列。Moodle 没登录时用本地库里记下的课程表。"""
+    try:
+        moodle = [{"id": c["id"], "code": course_code(c), "name": course_folder(c)} for c in _courses()]
+    except MoodleAuthError:
+        con = db_connect()
+        moodle = [{"id": r["id"], "code": r["code"], "name": r["folder"], "tracked": bool(r["tracked"])}
+                  for r in con.execute("SELECT id, code, folder, tracked FROM courses ORDER BY id DESC")]
+    return {"moodle": moodle, "ed": edquery.courses(_ed())}
+
+
+def t_due(args):
+    course = _course(args["course"]) if args.get("course") else None
+    return [{k: d[k] for k in ("course", "activity", "name", "kind", "due", "overdue", "action", "url", "source")}
+            for d in F.due(_client_or_none(), int(args.get("days", 14)), course)]
+
+
+def t_assignments(args):
+    if args.get("assignment_id") is not None:
+        from . import submissions
+        return t_read_file({"path": f"submission:{submissions.cmid(args['assignment_id'])}"})
+    cs = [_course(args["course"])] if args.get("course") else _tracked_or_current()
+    items = [a for c in cs for a in F.assignments(client(), c)]
+    for item in items:
+        if item.get("cmid"):
+            item["read_path"] = f"submission:{item['cmid']}"
+    return [a for a in items if a["missing"]] if args.get("missing_only") else items
+
+
+def t_messages(args):
+    if args.get("conversation_id"):
+        res = F.conversation_messages(client(), int(args["conversation_id"]), int(args.get("limit", 30)))
+        return {
+            **res,
+            "messages": [
+                {**m, "text": wrap_untrusted(m["text"], source="moodle_message")} if m.get("text") else m
+                for m in res.get("messages", [])
+            ],
+        }
+    return F.conversations(client(), int(args.get("limit", 20)))
+
+
+def t_context_pack(args):
+    from . import context_pack
+    budget = int(args.get("budget", context_pack.DEFAULT_TOKEN_BUDGET))
+    aid = int(args["assignment_id"]) if args.get("assignment_id") is not None else None
+    return context_pack.build_context_pack(
+        args["course"],
+        args["query"],
+        token_budget=budget,
+        assignment_id=aid,
+    )
+
+
+def t_search_content(args):
+    from . import content_index as CI
+    course = args.get("course")
+    code = None
+    if course:
+        m = re.search(r"[A-Za-z]{3}\d{4}", course)
+        code = m.group(0).upper() if m else course_code(_course(course))
+    con = db_connect()
+    try:
+        return CI.search(con, args["query"], code, max(1, min(int(args.get("limit", 15)), 50)))
+    finally:
+        con.close()
+
+
+def t_grades(args):
+    if not args.get("course"):
+        return F.grades_overview(client())
+    return F.grades(client(), _course(args["course"])["id"], bool(args.get("graded_only")))
+
+
+def t_forum(args):
+    """不给 query：最近的课程公告（含正文）；给了：搜 Moodle 论坛。"""
+    limit = int(args.get("limit", 5 if args.get("query") is None else 10))
+    if args.get("query"):
+        cid = _course(args["course"])["id"] if args.get("course") else 1
+        res = F.forum_search(client(), args["query"], cid, limit)
+        for r in res:
+            r["text"] = wrap_untrusted(r["text"][:800], source="moodle_forum")
+        return res
+    courses = [_course(args["course"])] if args.get("course") else _tracked_or_current()
+    out = []
+    for co in courses:
+        out += F.news(client(), co, min(limit, 5))
+    out.sort(key=lambda x: -(x.get("time_ts") or 0))
+    for n in out:
+        n["text"] = wrap_untrusted(n["text"][:1500], source="moodle_announcement")
+        n.pop("time_ts", None)
+    return out[:limit * 2]
+
+
+def _local_course_id(ref: str) -> int:
+    """list_files 只读本地库，会话过期时也能用：先按本地课程表找，找不到再问 Moodle。"""
+    con = db_connect()
+    ref_u = ref.strip().upper()
+    for r in con.execute("SELECT id, code, fullname FROM courses ORDER BY id DESC"):
+        if str(r["id"]) == ref.strip() or (r["code"] or "") == ref_u or ref.lower() in (r["fullname"] or "").lower():
+            return r["id"]
+    return _course(ref)["id"]
+
+
+def t_find_activities(args):
+    c = client()
+    courses = [_course(args["course"])] if args.get("course") else _tracked_or_current()
+    limit = max(1, min(int(args.get("limit", 15)), 50))
+    return [{k: v for k, v in hit.items() if k != "score"}
+            for hit in F.find(c, args["query"], courses, limit=limit)]
+
+
+def t_list_files(args):
+    con = db_connect()
+    if args.get("skipped"):
+        from . import skipped as SK
+        cid = _local_course_id(args["course"]) if args.get("course") else None
+        rows = [{k: r[k] for k in ("id", "course", "path", "activity", "size", "why")}
+                for r in SK.list_skipped(con, cid) if not args.get("query") or args["query"].lower() in r["path"].lower()]
+        return {"skipped": rows[:200], "how_to_get":
+                "这些文件按设置没下载（太大、排除的类型、录像）。用户点名要的用 sync_monash_data(get_skipped=编号) 补下，"
+                "先告诉用户大小；终端里是 monash skipped --get 编号，或者 monash sync --max-mb 2000 一次补齐太大的"}
+    if args.get("links"):
+        if not args.get("course"):
+            raise ValueError("links=true 要同时给 course")
+        q, params = "SELECT folder, section, title, url FROM links WHERE course_id=?", [_local_course_id(args["course"])]
+        if args.get("week"):
+            q += " AND folder LIKE ?"
+            params.append(f"Week {int(args['week']):02d}%")
+        return [dict(r) for r in con.execute(q + " ORDER BY folder, rowid LIMIT 200", params)]
+    ed = [] if args.get("since_days") else _ed_files(args)   # Ed 课件没有“同步时间”，since_days 只看 Moodle
+    q = "SELECT f.path, f.size, f.title, f.synced_at FROM files f WHERE f.removed_at IS NULL"
+    params = []
+    if args.get("course"):
+        try:
+            cid = _local_course_id(args["course"])
+        except (LookupError, MoodleAuthError):
+            if ed:                               # 只在 Ed 上的课（Moodle 里没有）
+                return ed
+            raise
+        q += " AND f.course_id=?"
+        params.append(cid)
+    if args.get("week"):
+        q += " AND f.path LIKE ?"
+        params.append(f"%/Week {int(args['week']):02d}%")
+    if args.get("query"):
+        q += " AND (f.path LIKE ? OR f.title LIKE ?)"
+        params += [f"%{args['query']}%"] * 2
+    if args.get("since_days"):
+        # “这周新上了什么”：按同步时间过滤，新的排前面（老师换过文件也会重新同步，也算新的）
+        since = datetime.now(timezone.utc) - timedelta(days=int(args["since_days"]))
+        q += " AND f.synced_at >= ? AND f.path NOT LIKE '%.transcript.md'"
+        params.append(since.isoformat(timespec="seconds"))
+        rows = con.execute(q + " ORDER BY f.synced_at DESC LIMIT 200", params).fetchall()
+        return [{"path": r["path"], "bytes": r["size"], "activity": r["title"], "synced_at": r["synced_at"]}
+                for r in rows]
+    rows = con.execute(q + " ORDER BY f.path LIMIT 200", params).fetchall()
+    if not rows and not ed and not con.execute("SELECT 1 FROM files LIMIT 1").fetchone():
+        return {"files": [], "note": "还没同步过 Moodle 课件（没登录，或者第一次同步还没跑完；看 get_monash_status）"}
+    return ([{"path": r["path"], "bytes": r["size"], "activity": r["title"]} for r in rows] + ed)[:200]
+
+
+def _ed_files(args) -> list[dict]:
+    """Ed Lessons 下载下来的课件，path 带 ed: 前缀，read_file 直接能读。"""
+    if not load_settings().get("use_ed", True):
+        return []
+    from . import content_index as CI
+    from .lessons import ensure_lessons_schema
+    try:
+        conn = _ed()
+        ensure_lessons_schema(conn)
+        where, params = "f.local_path IS NOT NULL", []
+        if args.get("course"):
+            cond, ids = edquery.in_courses(conn, "l.course_id", args["course"])
+            where += " AND " + cond
+            params += ids
+        rows = conn.execute(f"""SELECT f.local_path, f.title, l.title AS lesson, m.name AS module
+            FROM lesson_files f JOIN lessons l ON l.id=f.lesson_id LEFT JOIN modules m ON m.id=l.module_id
+            WHERE {where} ORDER BY l.course_id, l.idx, f.idx""", params).fetchall()
+    except (LookupError, sqlite3.Error):
+        return []
+    week = re.compile(rf"\b(?:week\s*|w)0?{int(args['week'])}\b", re.I) if args.get("week") else None
+    query = (args.get("query") or "").lower()
+    out = []
+    for r in rows:
+        where_in = " · ".join(x for x in ("Ed", r["module"], r["lesson"]) if x)
+        if week and not week.search(f"{r['module'] or ''} {r['lesson'] or ''}"):
+            continue
+        if query and query not in f"{r['local_path']} {r['title']} {where_in}".lower():
+            continue
+        path = CI.ED_FILES_DIR / r["local_path"]
+        if (rel := CI.readable_path(path)) and path.is_file():
+            out.append({"path": rel, "bytes": path.stat().st_size, "activity": where_in})
+    return out[:200]
+
+
+def t_ed_export(args):
+    from . import edexport
+    d = edexport.export(_ed(), args["course"], module=args.get("module"))
+    d["note"] = "zip 已经存在用户电脑上（不用再下载）；把路径告诉用户即可"
+    return d
+
+
+def t_read_file(args):
+    """读一个已同步的课件：文本直接给；PDF 按页抽文字；docx/pptx 抽文字；zip 先列清单。"""
+    from . import content_index as CI
+    rel = args["path"].replace("\\", "/")
+    if rel.startswith("submission:"):
+        from . import submissions
+        # Check the profile restriction before constructing an authenticated client.
+        submissions._check_access()
+        result = submissions.read(client(), rel)
+        if isinstance(result, dict):
+            limit = min(int(args.get("max_chars", MAX_TEXT)), 100000)
+            offset = int(args.get("offset", 0))
+            if limit < 1 or offset < 0:
+                raise ValueError("max_chars 必须大于 0，offset 不能为负数")
+            return {**result, **{k: _clip(result[k], limit, offset)
+                                for k in ("submission", "feedback", "online_text") if k in result}}
+        rel, path = result
+    else:
+        path = CI.resolve_readable(rel)
+    return _read_path(args, path, rel)
+
+
+def _read_path(args, path, rel):
+    from . import content_index as CI
+    limit = min(int(args.get("max_chars", MAX_TEXT)), 100000)
+    offset = int(args.get("offset", 0))
+    if limit < 1 or offset < 0:
+        raise ValueError("max_chars 必须大于 0，offset 不能为负数")
+    ext = path.suffix.lower()
+    if ext in TEXT_EXT:
+        if path.stat().st_size > CI.MAX_FILE:
+            raise ValueError(f"文件太大（超过 {CI.MAX_FILE >> 20} MB），没法当文字读")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if ext == ".ipynb":
+            nb = json.loads(text)
+            text = "\n\n".join(("# [markdown]\n" if c.get("cell_type") == "markdown" else "# [code]\n")
+                               + "".join(c.get("source", [])) for c in nb.get("cells", []))
+        return _clip(text, limit, offset)
+    if ext == ".pdf":
+        first, end = args.get("page_start"), args.get("page_end")
+        if first is not None or end is not None:
+            first = int(first if first is not None else 1)
+            end = int(end if end is not None else first)
+            if first < 1 or end < first or end - first >= 100:
+                raise ValueError("PDF 页码从 1 开始，每次最多读取 100 页，结束页不能小于起始页")
+            pages = textextract.pdf_pages(path, first, end)
+        else:
+            pages = textextract.pdf_pages(path)
+        if not any(p.strip() for p in pages):
+            raise ValueError("这个 PDF 抽不出文字（可能是扫描件或纯图片）")
+        return _clip("\n\n".join(f"--- 第 {i} 页 ---\n{p}" for i, p in enumerate(pages, first or 1)), limit, offset)
+    if ext == ".zip":
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            inner = args.get("inner")
+            if not inner:
+                return {"zip": rel, "files": names[:300]}
+            if inner not in names:
+                raise ValueError(f"zip 里没有 {inner}")
+            # 按解压后的大小限制，压缩包里一个很小的条目也可能解出好几 GB
+            with z.open(inner) as f:
+                data = f.read(CI.MAX_FILE + 1)
+            if len(data) > CI.MAX_FILE:
+                raise ValueError(f"zip 里的 {inner} 太大（超过 {CI.MAX_FILE >> 20} MB），没法当文字读")
+            import tempfile
+            from pathlib import Path
+            ext = Path(inner).suffix.lower()
+            if ext not in TEXT_EXT | {".pdf", ".docx", ".pptx"}:
+                # Preserve extensionless README/LICENSE and other UTF-8 source files.
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise ValueError("这个 ZIP 条目不是支持的文本或文档格式") from None
+                if "\x00" in text:
+                    raise ValueError("这个 ZIP 条目是二进制文件，不能当文字读取")
+                return _clip(text, limit, offset)
+            with tempfile.TemporaryDirectory() as tmp:
+                member = Path(tmp) / ("member" + ext)
+                member.write_bytes(data)
+                return _read_path({k: v for k, v in args.items() if k != "inner"}, member, rel)
+    if ext in (".docx", ".pptx"):
+        parts = textextract.office_parts(path)
+        return _clip("\n\n".join(f"[{loc}] {t}" if loc else t for loc, t in parts), limit, offset)
+    if rel.startswith("submission:"):
+        return {"path": rel, "local_path": str(path), "bytes": path.stat().st_size,
+                "note": f"{ext} 暂不支持文字读取；视频未转写，可在本机打开原文件。"}
+    raise ValueError(f"{ext} 这种文件读不了文字；文件在 {path}")
+
+
+# ---------------------------------------------------------------- Ed 工具
+
+def _ed():
+    return edlib.db_connect()
+
+
+def _slim(rows: list[dict]) -> list[dict]:
+    keep = ("ref", "id", "course", "type", "title", "category", "subcategory", "author", "created_at",
+            "reply_count", "is_pinned", "is_private", "is_answered", "is_staff_answered",
+            "snippet", "match_in", "url", "is_starred", "is_watched", "is_mine", "new_reply_count")
+    return [{k: r[k] for k in keep if r.get(k) not in (None, False, "")} for r in rows]
+
+
+def _with_replies(t: dict) -> dict:
+    return dict(
+        _slim([t])[0],
+        new_replies=[
+            {**r, "text": wrap_untrusted((r["text"] or "")[:1200], source="ed_reply")}
+            for r in t["new_replies"]
+        ],
+    )
+
+
+def t_ed_updates(args):
+    """上次调用之后的新帖/新回复 + 我的帖子（发的/关注的/收藏的）有没看过的回复。"""
+    conn = _ed()
+    d = edquery.new_activity(conn, args.get("since"), args.get("course"), cursor=ED_CURSOR,
+                             advance=not args.get("peek", False), limit=int(args.get("limit", 30)))
+    seen = {t["id"] for t in d["new_threads"]} | {t["id"] for t in d["threads_with_new_replies"]}
+    mine = [t for t in edquery.following(conn, args.get("course"), 20)
+            if (t["is_mine"] or t["is_watched"] or t["is_starred"]) and t["id"] not in seen]
+    return {"since": d["since"], "last_sync": d["last_sync"], "new_threads": _slim(d["new_threads"]),
+            "threads_with_new_replies": [_with_replies(t) for t in d["threads_with_new_replies"]],
+            "my_threads_with_unread_replies": [_with_replies(t) for t in mine]}
+
+
+def t_ed_threads(args):
+    only = args.get("only")
+    if only and only not in edquery.STATE_FILTERS:
+        raise ValueError(f"only 只能是 {'/'.join(edquery.STATE_FILTERS)}")
+    limit = min(int(args.get("limit", 15)), 50)
+    state = [only] if only else []      # 在 SQL 里筛：先取前几条再筛会漏掉排在后面的
+    if args.get("query"):
+        return _slim(edquery.search(_ed(), args["query"], args.get("course"), args.get("since"),
+                                    args.get("category"), args.get("type"), limit, state))
+    rows = edquery.list_threads(_ed(), args.get("course"), args.get("since"), args.get("category"),
+                                args.get("type"), bool(args.get("unanswered")), limit, int(args.get("offset", 0)),
+                                state)
+    return _slim(rows)
+
+
+def t_ed_thread(args):
+    from . import edsync
+    conn = _ed()
+    note = ""
+    if args.get("live"):
+        try:
+            tid = edquery.resolve_thread(conn, args["thread"])
+        except edquery.NotFound:
+            if not str(args["thread"]).isdigit():
+                raise
+            tid = int(args["thread"])
+        try:
+            edsync.refresh_thread(conn, tid)
+        except edlib.EdForbidden:
+            note = "[注意：Ed 上已经看不到这个帖子了（被删除或改成私密），下面是库里的旧副本]\n\n"
+        args = dict(args, thread=str(tid))
+    t = edquery.get_thread(conn, args["thread"])
+    wrapped = wrap_untrusted(edquery.thread_markdown(t), source="ed_thread")
+    return _clip(note + wrapped, min(int(args.get("max_chars", 30000)), 100000),
+                 int(args.get("offset", 0)))
+
+
+def t_ed_lessons(args):
+    clip = lambda text: _clip(text, min(int(args.get("max_chars", 30000)), 100000), int(args.get("offset", 0)))  # noqa: E731
+    if args.get("lesson"):
+        from . import lesson_reader
+        return clip(lesson_reader.lesson_markdown(_ed(), args["course"], args["lesson"])["markdown"])
+    if args.get("quiz"):
+        rows = edquery.quizzes(_ed(), args["course"], args.get("module"), args.get("status"))
+        return _clip(edquery.quiz_markdown(rows), min(int(args.get("max_chars", 30000)), 100000),
+                     int(args.get("offset", 0)))
+    rows = edquery.lessons(_ed(), args["course"], args.get("module"), args.get("status"))
+    for r in rows:
+        for f in r["files"]:
+            f.pop("local_path", None)
+    return rows
+
+
+# ---------------------------------------------------------------- 工具表
+#
+# 工具清单每次对话都要整份发给 Claude（不调用也算额度），所以：能合并的合并，说明写短，
+TOOLS = {name: (globals()[fn_name], *rest) for name, (fn_name, *rest) in TOOL_DEFS.items()}
+
+
+def available_tools() -> dict:
+    """Gmail 和考勤是可选的，按设置决定加不加（student_tools）。不用 Ed 的人不列 Ed 的工具；
+    邮箱和考勤都接好以后，接入用的 start_school_service_setup 也不再列，省 token。"""
+    from . import student_tools
+    settings = load_settings()
+    if settings.get("materials_only"):
+        from .materials_policy import MCP_TOOLS
+        return {k: v for k, v in TOOLS.items() if k in MCP_TOOLS and
+                (settings.get("use_ed", True) or k not in ED_TOOLS)}
+    extra = student_tools.tools(settings)
+    hide = set() if settings.get("use_ed", True) else set(ED_TOOLS)
+    if settings.get("gmail_enabled") and settings.get("attendance_enabled"):
+        hide.add("start_school_service_setup")
+    base = {k: v for k, v in TOOLS.items() if k not in hide} if hide else TOOLS
+    return {**base, **extra} if extra else base
+
+
+def tool_list() -> list[dict]:
+    out = []
+    for name, spec in available_tools().items():
+        _, desc, params = spec[:3]
+        read_only = spec[3] if len(spec) > 3 else True
+        props = {}
+        for k, p in params.items():
+            prop = {"type": p[0], **({"enum": list(p[2])} if len(p) > 2 else {})}
+            if (help_text := PARAM_HELP.get((name, k))):
+                prop["description"] = help_text
+            props[k] = prop
+        required = [k for k, p in params.items() if p[1]]
+        out.append({"name": name, "description": desc,
+                    "inputSchema": {"type": "object", "properties": props, "required": required},
+                    "annotations": {"readOnlyHint": read_only}})
+        if name in widgets.TOOLS:
+            out[-1]["_meta"] = {"ui": {"resourceUri": widgets.URI}}
+    return out
+
+
+def call_tool(name: str, arguments: dict) -> dict:
+    try:
+        tools = available_tools()
+        if name not in tools:
+            raise PermissionError(f"没有工具 {name}")
+        data = tools[name][0](arguments or {})
+        text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+        result = {"content": [{"type": "text", "text": _clip(text, MAX_OUT)}]}
+        # A panel must never turn a successful text query into an error.
+        try:
+            view = widgets.payload(name, arguments or {}, data, _ed)
+            if view is not None and len(json.dumps(view, ensure_ascii=False)) <= MAX_OUT * 2:
+                result["_meta"] = {widgets.VIEW_KEY: view}
+        except Exception:  # presentation is optional; preserve the successful text result
+            log("Study panel unavailable; returning the original text result")
+        try:
+            from . import update_check
+            if (msg := update_check.ai_notice()):
+                result["content"].append({"type": "text", "text": msg})
+        except Exception:  # noqa: BLE001  更新提示可有可无，不能影响工具结果
+            pass
+        return result
+    except MoodleAuthError as e:
+        hint = "截止日期还能先用 list_moodle_due 查（走日历订阅链接，不需要登录）。" \
+            if name != "list_moodle_due" and F.load_calendar_url() else ""
+        return {"isError": True, "content": [{"type": "text", "text":
+                f"Moodle 登录已过期或还没登录（{e}）。问用户要不要现在登录；同意的话调用 start_monash_login，"
+                f"会在用户电脑上打开登录窗口。{hint}"}]}
+    except EdAuthError as e:
+        return {"isError": True, "content": [{"type": "text", "text":
+                f"Ed 令牌没设置或失效了（{e}）。请用户在终端运行 `monash login ed`，"
+                "按提示在 Ed 设置页新建令牌后粘贴进去（不要把令牌发到聊天里）。"}]}
+    except (LookupError, ValueError, PermissionError) as e:
+        return {"isError": True, "content": [{"type": "text", "text": str(e)}]}
+
+
+# ---------------------------------------------------------------- 协议
+
+def handle(msg: dict) -> dict | None:
+    if not isinstance(msg, dict):
+        # 2025-06-18 版协议不再有批量请求；收到数组或别的东西就当无效请求，别让 .get 把主循环弄崩
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "请求必须是一个 JSON 对象"}}
+    method, mid = msg.get("method"), msg.get("id")
+    if not isinstance(msg.get("params", {}), dict):
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
+    if method == "tools/call":
+        p = msg.get("params", {})
+        if not isinstance(p.get("name"), str) or not isinstance(p.get("arguments", {}), dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid tool arguments"}}
+    if mid is None:
+        return None  # 通知（notifications/initialized 等）不用回
+    try:
+        if method == "initialize":
+            asked = msg.get("params", {}).get("protocolVersion")
+            result = {"protocolVersion": asked if asked in SUPPORTED_PROTOCOLS else PROTOCOL,
+                      "capabilities": {"tools": {"listChanged": True}, "prompts": {}, "resources": {}},
+                      "serverInfo": {"name": "monash", "version": __version__},
+                      "instructions": ("只导课程资料模式：仅可列文件、读文件、搜课件、读取 Ed Lessons 和测验题、导出课件。"
+                                       "登录和同步请在本机终端运行 monash login / monash sync。"
+                                       "令牌不要贴进聊天。" if load_settings().get("materials_only") else
+                                       INSTRUCTIONS + _ed_hint() + _student_hint(available_tools()) + _update_hint())}
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            result = {"tools": tool_list()}
+        elif method == "resources/list":
+            result = {"resources": [widgets.resource()]}
+        elif method == "resources/templates/list":
+            result = {"resourceTemplates": []}
+        elif method == "resources/read":
+            try:
+                result = widgets.read_resource((msg.get("params") or {}).get("uri", ""))
+            except LookupError as e:
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": str(e)}}
+        elif method == "prompts/list":
+            result = {"prompts": [] if load_settings().get("materials_only") else help_menu.prompt_list()}
+        elif method == "prompts/get":
+            if load_settings().get("materials_only"):
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "只导课程资料模式下没有个人学习提示"}}
+            p = msg.get("params") or {}
+            try:
+                result = help_menu.get_prompt(p.get("name"), p.get("arguments"))
+            except KeyError:
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"没有提示 {p.get('name')}"}}
+            except ValueError as e:
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": str(e)}}
+        elif method == "tools/call":
+            p = msg.get("params") or {}
+            name = p.get("name")
+            canonical = name if load_settings().get("materials_only") else LEGACY_TOOL_ALIASES.get(name, name)
+            if canonical not in available_tools():
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"没有工具 {name}"}}
+            result = call_tool(canonical, p.get("arguments") or {})
+        else:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"不支持 {method}"}}
+        return {"jsonrpc": "2.0", "id": mid, "result": result}
+    except Exception as e:  # noqa: BLE001
+        log("工具出错：\n" + traceback.format_exc())
+        return {"jsonrpc": "2.0", "id": mid, "result": {"isError": True,
+                "content": [{"type": "text", "text": f"出错了：{e}"}]}}
+
+
+def main(background: bool = True) -> None:
+    # Windows 上管道默认是本地代码页（cp1252/cp936），中文会乱码甚至报错；协议要求 UTF-8
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    ensure_private_dir(HOME)
+    _stdio["on"] = True
+    log(f"MCP 启动（{__version__}）")
+    if background:
+        threading.Thread(target=_background, name="background", daemon=True).start()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "不是合法的 JSON"}}
+        else:
+            reply = handle(msg)
+        if reply is not None:
+            _write(reply)

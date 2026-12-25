@@ -1,0 +1,286 @@
+"""在真的桌面上把桌宠走一遍，并截图。发布前在三个系统上由 .github/workflows/desktop.yml 运行，数据全是编的。
+
+    用装好的那份窝伴自己的 Python 运行：python desktop_check.py <放截图的文件夹> first     刚装好时自己打开的桌宠和引导窗口
+                                          python desktop_check.py <放截图的文件夹> look      桌宠、卡片、图标、最小化、通知
+                                          python desktop_check.py <放截图的文件夹> update    从一个编出来的新版本更新自己
+会放图标、发通知、换掉装着的程序，所以只在用完就扔的电脑或者隔离的目录里跑。
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+OUT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path()
+HUB = os.environ.get("WOBAN_CHECK_HUB")
+WINDOWS = os.name == "nt"
+problems: list[str] = []
+
+
+def say(*words) -> None:
+    print(*words, flush=True)
+    with (OUT / "report.txt").open("a", encoding="utf-8") as f:
+        print(*words, file=f)
+
+
+def check(what: str, good) -> None:
+    say("ok  " if good else "FAIL", what)
+    if not good:
+        problems.append(what)
+
+
+def shot(name: str) -> None:
+    path = str(OUT / f"{name}.png")
+    if WINDOWS:
+        code = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $s=[Windows.Forms.SystemInformation]::VirtualScreen; "
+                "$b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen($s.X,$s.Y,0,0,$b.Size); $b.Save($env:SHOT)")
+        command, env = ["powershell", "-NoProfile", "-Command", code], {**os.environ, "SHOT": path}
+    else:
+        command, env = ["screencapture", "-x", path] if sys.platform == "darwin" else ["import", "-window", "root", path], None
+    if os.environ.get("WOBAN_CHECK_SHOTS", "1") == "1":
+        subprocess.run(command, env=env, timeout=60, capture_output=True)
+
+
+def mac_windows(mine: bool = True) -> list[tuple[int, int, int]]:
+    """苹果屏幕上的桌宠窗口：(第几层, 宽, 高)。普通窗口在第 0 层，总在最前面的更高。截图里不仔细看会漏掉，所以数一数。"""
+    script = "ObjC.import('CoreGraphics');JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1,0))))"
+    found = json.loads(subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, timeout=30, check=True).stdout)
+    return [(w["kCGWindowLayer"], w["kCGWindowBounds"]["Width"], w["kCGWindowBounds"]["Height"]) for w in found
+            if (w["kCGWindowOwnerPID"] == os.getpid() if mine else "python" in w["kCGWindowOwnerName"].lower())]
+
+
+def around_the_pet() -> tuple:
+    """截图里，桌宠窗口的左上角（它自己画不到的地方）和窗口外面紧挨着的一点。没有方底的话，两个颜色一样。"""
+    import tkinter
+    from woban import pet_art
+    root = tkinter.Tk()
+    root.withdraw()
+    picture = tkinter.PhotoImage(master=root, file=str(OUT / "0-first-window.png"))
+    sharp, size = picture.width() / root.winfo_screenwidth(), 3 * (1 if sys.platform == "darwin" else max(1.0, root.winfo_fpixels("1i") / 96))
+    x = root.winfo_screenwidth() - (pet_art.BODY_W + pet_art.LEFT) * round(size) - 24                      # 见 pet.Pet.floor
+    y = root.winfo_screenheight() - (pet_art.BODY_H + pet_art.TOP) * round(size) - 80
+    colours = tuple(picture.get(round((x + dx) * sharp), round((y + 3) * sharp)) for dx in (3, -4))
+    root.destroy()
+    return colours
+
+
+def first() -> int:
+    from woban import pet
+    shot("0-first-window")
+    check("the installer opened the pet", pet.running())
+    if not WINDOWS and os.environ.get("WOBAN_CHECK_SHOTS", "1") == "1":
+        inside, outside = around_the_pet()
+        check(f"there is no box around the pet {inside} {outside}", inside == outside)
+    if sys.platform == "darwin":
+        windows = mac_windows(mine=False)
+        check(f"the pet is in front of the window it opened {windows}", windows and all(layer > 0 for layer, *_ in windows))
+    return len(problems)
+
+
+# ---------------------------------------------------------------- 看一遍
+
+def panel_menu(words: dict[str, str]):
+    """Linux：从外面经 D-Bus 找到面板里登记的那个图标，像面板一样读菜单、点菜单。"""
+    from jeepney import DBusAddress, Properties, new_method_call
+    from jeepney.io.blocking import open_dbus_connection
+    conn = open_dbus_connection()
+    watcher = DBusAddress("/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "org.kde.StatusNotifierWatcher")
+    found = conn.send_and_get_reply(Properties(watcher).get("RegisteredStatusNotifierItems"), timeout=5).body[0][1]
+    name = next(i for i in found if f"-{os.getpid()}-" in i or i.startswith(":")).split("/")[0]
+    menu = DBusAddress("/MenuBar", name, "com.canonical.dbusmenu")
+    _, (_, _, rows) = conn.send_and_get_reply(new_method_call(menu, "GetLayout", "iias", (0, -1, [])), timeout=5).body
+    numbers = {row[1][1]["label"][1]: row[1][0] for row in rows if "label" in row[1][1]}
+    return lambda word: conn.send_and_get_reply(new_method_call(menu, "Event", "isvu", (numbers[words[word]], "clicked", ("s", ""), 0)), timeout=5)
+
+
+def look() -> int:
+    os.environ["WOBAN_NO_UPDATE_CHECK"] = "1"
+    from woban import desk, jobs, pet, pet_alerts, units
+    from woban.moodlelib import db_connect
+    from woban.paths import DATA_DIR
+    from woban.pet_moves import PACKS
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    db_connect(DATA_DIR / "moodle.db").close()
+    now = time.time()
+    known = {code: units.Unit(code, codes, name) for code, codes, name in (
+        ("FIT2102", ("FIT2102",), "Programming paradigms"), ("ENG1014", ("ENG1014", "ENG5014"), "Engineering numerical analysis"))}
+    data = {"due": [{"id": 1, "course": "FIT2102", "activity": "Assignment 1: 反应式小游戏", "kind": "due", "due_ts": now + 2.5 * 3600, "url": "https://example.edu"},
+                    {"id": 2, "course": "ENG1014", "activity": "Weekly quiz 6", "kind": "closes", "due_ts": now + 3 * 86400, "url": None}], "notes": []}
+    setattr(pet, "known", lambda: known)
+    setattr(pet, "never_synced", lambda: False)
+    setattr(pet, "marks", lambda: [{"unit": u, "url": "https://example.edu", "items": [{"item": "Weekly quiz 1", "mark": "9 / 10"}]} for u in known.values()])
+    setattr(pet_alerts, "quiet_now", lambda at: False)
+    setattr(desk.Desk, "auto_sync", lambda self: False)
+    setattr(desk.Desk, "open", lambda self, path="/todo": say("     window:", path))
+    jobs.update_status({"session": {"state": "valid", "checked_at": "2026-12-24T01:00:00+00:00"}})
+    pet.save_state(pet.load_state() | {"welcomed": True, "name": "豆豆", "still": list(PACKS)})
+    p = pet.Pet(lambda: data, lang="zh")
+    crashes: list = []
+    p.root.report_callback_exception = lambda *what: crashes.append(what)
+
+    def steps():
+        if sys.platform.startswith("linux"):
+            fonts = p.root.tk.call("tk::pkgconfig", "get", "fontsystem")
+            check(f"letters are drawn well (font system: {fonts})", fonts == "xft")
+        if not WINDOWS:
+            check("the window has the shape of the pet", p.outline)
+            if sys.platform == "darwin" and not p.outline:
+                try:
+                    from woban.mac_shape import Shape
+                    Shape(p.root)
+                except Exception:  # noqa: BLE001
+                    say(traceback.format_exc())
+        yield 3000
+        check("a reminder is shown", p.bubble)
+        shot("1-reminder")
+        p.show_card()
+        yield 1000
+        check("the card is on the screen", p.card and p.card.winfo_viewable())
+        shot("2-card")
+        p.go("grades")
+        yield 1500
+        shot("3-marks")
+        if sys.platform == "darwin":
+            windows = mac_windows()
+            check(f"only the pet and its card are on the screen, in front {windows}", len(windows) == 2 and all(layer > 0 for layer, *_ in windows))
+        check("there is an icon", p.tray and p.tray.shown)
+        if not p.tray:
+            return
+        say("     the icon is in:", p.tray.place)
+        press = p.clicks.put
+        if p.tray.place == "panel":
+            press = panel_menu({word: label for word, label in p.tray_items() if word})
+        elif p.tray.place == "menubar":
+            def press(word):
+                p.tray.menu.performActionForItemAtIndex([w for w, _ in p.tray_items()].index(word))
+        press("away")
+        yield 2500
+        check("minimise hides the pet and its card", p.root.state() == "withdrawn" and not p.card)
+        shot("4-minimised")
+        if sys.platform == "darwin":
+            windows = mac_windows()
+            check(f"nothing is left on the screen {windows}", not windows)
+        check("a notification is sent", p.tray.note("还剩 2 小时", "FIT2102 Assignment 1", "待办"))
+        yield 3000
+        shot("5-notification")
+        press("away")
+        yield 2500
+        check("the pet comes back", p.root.state() == "normal" and p.root.winfo_viewable())
+        shot("6-back")
+        p.state["look"] = "koala"
+        yield 1000
+        check("another look appears and waves", p.look == "koala" and p.move == "wave")
+        p.act("lift")
+        yield 1800
+        check("it lifts weights", p.move == "lift")
+        shot("7-koala")
+        press("quit")
+        yield 5000
+        check("quit ends the pet", False)
+
+    def go(walk=steps()):
+        try:
+            p.root.after(next(walk), go)
+        except StopIteration:
+            p.quit()
+        except Exception as e:  # noqa: BLE001
+            check(f"no surprise: {type(e).__name__}: {e}", False)
+            p.quit()
+    p.root.after(500, go)
+    p.run()
+    check(f"nothing crashed {[str(c[1]) for c in crashes]}", not crashes)
+    return len(problems)
+
+
+# ---------------------------------------------------------------- 更新一次
+
+def publish(folder: Path) -> None:
+    """把这份源码当成 GitHub 上新发布的 99.0.0 打包，再让装着的那份来这里下载。"""
+    import woban
+    project = Path(__file__).resolve().parents[1]
+    new = folder / "pack" / "Monash-moodle-99.0.0"
+    shutil.copytree(project, new, ignore=shutil.ignore_patterns(".git", ".venv", "dist", "tests", "docs", OUT.name, "__pycache__", ".*_cache"))
+    first = new / "src" / "woban" / "__init__.py"
+    first.write_text(first.read_text(encoding="utf-8").replace(f'"{woban.__version__}"', '"99.0.0"'), encoding="utf-8")
+    shutil.make_archive(str(folder / "source"), "zip", folder / "pack")
+    site = Path(woban.__file__).parents[1]
+    shutil.copy(__file__, site / "woban_desktop_check.py")
+    (site / "woban_desktop_check.pth").write_text("import woban_desktop_check\n", encoding="utf-8")
+
+
+def pretend_to_be_github() -> None:
+    folder = Path(str(HUB))
+
+    def urlopen(request, *a, **k):
+        url = request if isinstance(request, str) else request.full_url
+        if url.endswith("/releases/latest"):
+            return io.BytesIO(json.dumps({"tag_name": "v99.0.0", "body": "Made up"}).encode())
+        if url.endswith("v99.0.0.zip"):
+            return (folder / "source.zip").open("rb")
+        raise urllib.error.URLError("isolated")
+    urllib.request.urlopen = urlopen
+    if sys.orig_argv[1:3] == ["-m", "woban.pet"]:
+        threading.Thread(target=press_update, args=(folder,), daemon=True).start()
+
+
+def press_update(folder: Path) -> None:
+    """在桌宠自己的进程里：等它发现新版本，点菜单里的“更新”；换成新版本以后报个到。"""
+    import gc
+    pet = None
+    while pet is None:
+        time.sleep(0.3)
+        pet = next((o for o in gc.get_objects() if type(o).__name__ == "Pet" and hasattr(o, "clicks")), None)
+    from woban import __version__
+    pet.desk.open = lambda path="/todo": None
+    if __version__ == "99.0.0":
+        time.sleep(3)
+        (folder / "done.txt").write_text("99.0.0", encoding="utf-8")
+        return
+    while not pet.can_update():
+        time.sleep(0.2)
+    pet.clicks.put("update")
+    while pet.updating or pet.desk.updating.code is None:
+        time.sleep(0.2)
+    if pet.desk.updating.code:
+        (folder / "done.txt").write_text(f"exit code {pet.desk.updating.code}", encoding="utf-8")
+
+
+def update() -> int:
+    from woban import pet, updater
+    folder = OUT / "hub"
+    folder.mkdir()
+    check("this copy can update itself", updater.can_update())
+    publish(folder)
+    for name in ("CI", "WOBAN_NO_UPDATE_CHECK"):
+        os.environ.pop(name, None)
+    os.environ["WOBAN_CHECK_HUB"] = str(folder)
+    pet.save_state(pet.load_state() | {"welcomed": True, "name": "Biscuit", "version": pet.__version__})
+    pet.launch()
+    end = time.monotonic() + 150
+    while not (folder / "done.txt").exists() and time.monotonic() < end:
+        time.sleep(1)
+    result = (folder / "done.txt").read_text(encoding="utf-8") if (folder / "done.txt").exists() else "nothing happened"
+    check(f"one click installs the new version and opens it again: {result}", result == "99.0.0")
+    shot("7-updated")
+    if updater.LOG.exists() and problems:
+        say(updater.LOG.read_text(encoding="utf-8")[-3000:])
+    check("it is running and stops when asked", pet.stop() and not pet.running())
+    shutil.rmtree(folder)
+    return len(problems)
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    say(f"---- {sys.argv[2]} on {sys.platform}, Python {sys.version.split()[0]}")
+    sys.exit(min(1, {"first": first, "look": look, "update": update}[sys.argv[2]]()))
+elif HUB:
+    pretend_to_be_github()

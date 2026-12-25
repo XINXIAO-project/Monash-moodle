@@ -1,0 +1,53 @@
+# Changelog
+
+Version numbers follow `__version__` in `src/woban/__init__.py`: patch for bug fixes, minor for new features.
+
+## 1.0.0
+
+First release of Woban, 窝伴 in Chinese: a desktop pet that keeps an eye on Moodle and Ed for Monash students ([ADR 0009](docs/adr/0009-woban.md)).
+
+**Everything by mouse** ([ADR 0008](docs/adr/0008-the-pet-is-the-app.md))
+
+- Install by opening `Install-Windows`, `Install-Mac` or `Install-Linux` in the downloaded folder. It adds an icon, starts the pet and opens a guide with four steps: sign in to Moodle, connect Ed, check your units, sync. The matching `Uninstall` file removes it. Nobody needs a terminal.
+- You name the pet. It asks when it first appears, and uses the name when it says hello and reminds you. Rename it in Settings or by right-clicking.
+- You choose who it is: a wombat, koala, little penguin, cockatoo, kangaroo, echidna or ginger cat, all drawn for Woban. Right-click it and choose Looks and moves; the one on your desktop changes right away.
+- It has 17 moves in eight groups, such as reading, lifting weights, dancing, drinking coffee, blowing bubble gum, taking a nap and walking around. Click one to see it, and switch off the groups you do not like. It does one by itself every minute or two, and only studies with you when something is due within 24 hours. It keeps still at night and when you ask not to be disturbed today.
+- It speaks up when work is due within 3 days, 1 day and 3 hours, when something may not be handed in, when a due date changes, when there are replies to posts you wrote or watch, and when Moodle needs a new sign-in. Each thing is said once. It is quiet from 23:00 to 07:00 unless work is due within 3 hours.
+- It chases assignments that are still a draft on Moodle: files uploaded, but Submit assignment never pressed. It tells you soon after it finds the draft, then at 3 days, 1 day, 12, 6, 3, 2 and 1 hours and 30 minutes, and for a week after the due date. It looks at Moodle again just before it speaks, so it does not chase work you have just submitted. It never submits for you.
+- Click it for the next 7 days, drag it anywhere, and right-click for size, looks and moves, and do not disturb.
+- Minimise it to an icon in the hidden-icons area on Windows, in the menu bar on macOS or in the panel on Linux. Click the icon to bring it back, and quit from its menu. Reminders come as system notifications while it is minimised. On a Linux desktop without panel icons, open it again from the list of apps.
+
+**Your units**
+
+- To do: everything due in one place, with replies, announcements, lessons and new files.
+- Drafts are at the top of the to-do list in red, and work you have submitted is marked as submitted and no longer announced.
+- The numbers on the card (new replies, new files, news, new mail) can be clicked. They count what is new since you last looked, and go back to 0 once you have seen the list. In the to-do list, what you have seen moves to a fold of its own, and clicking a number at 0 opens that fold. Posts, news and mail you have read on Ed or in Gmail stop counting within seconds of opening the card or the list again, without waiting for the next sync.
+- What counts as new is strict ([details](docs/reliability.md#what-counts-as-new)). Files from the first sync of a unit do not count, nor does a file that was saved or uploaded again without changes. An older message that moves up after you delete one is not new mail. New replies from months ago to posts of others are kept apart.
+- Marks: the card lists the marks in each unit first, and View details opens that unit's grades on Moodle. Marks are read when you ask and are not saved. View final results opens the student portal, where the university publishes the results of the semester.
+- Course files are put away in folders: one for each unit, inside it one for each section and week, and inside those one for each assignment, activity or Ed chapter that has several files.
+- Search covers file names, the text of course files and Ed posts, and opens a PDF at the right page.
+- Units are shown with their names, not only their codes. A unit taught under two codes shows both, counts as one unit and can be found by either code.
+- Ed, announcements, posts and unit pages open on the original sites, always in your usual browser, so one university sign-in there covers every link. The card closes when you follow a link from it.
+- New files and posts arrive by themselves every hour while the pet is running.
+- Only files your teachers uploaded are saved. Text on Moodle and Ed pages, web notes and lists of links are no longer copied into `.md` files; read them on the site. `monash config save_pages true` brings the copies back, for searching or exporting that text.
+
+**University mail, OnTrack and attendance** ([ADR 0011](docs/adr/0011-mail-ontrack-and-attendance-in-the-window.md))
+
+- Connect them in Settings, under More, if you need them. Until then they stay out of the way.
+- Mail: a page for the newest 5 messages in your inbox says what each one is about, what it asks you to do and by when. New ones show in the to-do list, and everything opens in Gmail. The window can only read mail and saves none of it on your computer. If you have connected Claude, a button there opens it with a question about these messages.
+- OnTrack: tasks show in the to-do list a week before they are due. Those to resubmit, to discuss or with new messages from your tutor come first. Each opens on OnTrack.
+- Attendance (Malaysia campus): see which classes you have not checked in to, and check in with the code from class. You look over the class, time and code first and confirm it yourself. It can look for the codes of each class on the Moodle unit pages, in announcements, files, Ed posts and your newest mail, and says where it found them. When it cannot read a code, it links to where one may be written. It never checks in by itself.
+- The pet also speaks up when a class you had today is not checked in, when an OnTrack task needs resubmitting and when a tutor writes to you.
+- Disconnecting removes the sign-in and the copies on your computer.
+
+**Settings and updates**
+
+- Settings covers accounts, units, automatic sync, file size limit, recordings, language, campus time, starting with the computer and connecting AI apps. A check page tests each part in plain words, with a button next to what it can fix.
+- One-click updates ([ADR 0010](docs/adr/0010-one-click-updates.md)). The pet looks for a new release on GitHub every few hours, tells you once, and installs it when you press Update. It then opens again by itself. Your data stays, and the old version is put back if anything goes wrong.
+- For AI apps there is a local MCP server, and for the terminal the `monash` command (`woban` runs the same one). Moodle and Ed are only ever read ([ADR 0002](docs/adr/0002-read-only-public-package.md)).
+
+**Names and releases**
+
+- The package and Python module are `woban`, the data folder is `woban`, and environment variables start with `WOBAN_`.
+- Mail and Google files are read through Woban's own Google sign-in, which shows the name 窝伴 Woban.
+- Nothing is uploaded to PyPI. Releases are GitHub releases only.

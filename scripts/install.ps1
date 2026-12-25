@@ -1,0 +1,92 @@
+﻿# 双击 Install-Windows.cmd 时运行：装好程序，放桌面图标，请桌宠出来。不需要管理员权限。
+# 带 BOM 的 UTF-8：Windows 自带的 PowerShell 5.1 靠它认出中文。
+param([ValidateSet('install', 'uninstall')][string]$Mode = 'install')
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+$env:PYTHONUTF8 = '1'
+$env:UV_PYTHON_PREFERENCE = 'only-managed'      # 系统里的 Python 可能没装窗口组件
+# 界面语言直接问系统：Get-UICulture 会跟着控制台的编码变
+$chinese = ((Add-Type -Name Ui -Namespace Woban -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern ushort GetUserDefaultUILanguage();')::GetUserDefaultUILanguage() -band 0x3FF) -eq 4
+$folder = Split-Path -Parent $PSScriptRoot
+
+function Say([string]$zh, [string]$en, [string]$colour = 'White') {
+    Write-Host $(if ($chinese) { $zh } else { $en }) -ForegroundColor $colour
+}
+function Finish([int]$code) {
+    if (-not $env:WOBAN_NO_PAUSE) {
+        Write-Host ''
+        if ($code) { Say '按回车键关闭这个窗口' 'Press Enter to close this window' 'Gray'; [void](Read-Host) } else { Start-Sleep -Seconds 6 }
+    }
+    exit $code
+}
+function Stop-Here([string]$zh, [string]$en) {
+    Write-Host ''
+    Say $zh $en 'Yellow'
+    Finish 1
+}
+function Find-Uv {
+    $found = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return $found.Source }
+    foreach ($place in @($env:UV_INSTALL_DIR, $env:XDG_BIN_HOME, "$HOME\.local\bin")) {
+        if ($place -and (Test-Path "$place\uv.exe")) { return "$place\uv.exe" }
+    }
+}
+
+Write-Host ''
+$uv = Find-Uv
+$python = $null
+if ($uv) {
+    $python = Join-Path (& $uv tool dir) 'woban\Scripts\python.exe'
+    if (-not (Test-Path $python)) { $python = $null }
+}
+
+if ($Mode -eq 'uninstall') {
+    if (-not $python) { Stop-Here '这台电脑上没有装窝伴。' 'Woban is not installed on this computer.' }
+    Say '要把课件、登录和设置也一起删掉吗？删了找不回来。输入 y 删掉，直接按回车就留着。' 'Delete your course files, sign-ins and settings too? This cannot be undone. Type y to delete them, or press Enter to keep them.'
+    $data = if ((Read-Host) -match '^\s*(y|yes|是)\s*$') { 'delete' } else { 'keep' }
+    Say '正在卸载窝伴' 'Removing Woban'
+    $said = & $python -m woban uninstall --data $data
+    if ($LASTEXITCODE) { $said | Write-Host; Stop-Here '没有卸完，按上面说的处理后再双击一次。' 'Not finished. Follow the message above, then double-click this file again.' }
+    & $uv tool uninstall woban
+    if ($LASTEXITCODE) { Stop-Here '程序还在用。退出 Claude 等连着它的软件，再双击一次。' 'The program is still in use. Quit Claude and other connected apps, then double-click this file again.' }
+    Say '卸好了。' 'Removed.' 'Green'
+    Finish 0
+}
+
+if (-not (Test-Path "$folder\pyproject.toml")) {
+    Stop-Here '文件不全。请先把整个压缩包解压出来，再双击里面的 Install-Windows。' 'Some files are missing. Unzip the whole folder first, then double-click Install-Windows in it.'
+}
+Say '正在安装窝伴，第一次要几分钟。装好后桌宠会出现在桌面上。' 'Installing Woban. The first time takes a few minutes. Your pet appears on the desktop when it is done.'
+Write-Host ''
+
+if (-not $uv) {
+    Say '1/3 下载运行环境' '1/3 Downloading what it needs to run'
+    # uv 官方的安装命令。放在另一个进程里跑：它出错时会直接 exit，不能连这个窗口一起关掉
+    powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -Command '[Net.ServicePointManager]::SecurityProtocol = 3072; irm https://astral.sh/uv/install.ps1 | iex' | Out-Null
+    $uv = Find-Uv
+    if (-not $uv) { Stop-Here '下载没成功。检查一下网络，再双击一次。' 'The download did not work. Check your connection, then double-click this file again.' }
+}
+
+$extras = ''
+if ($python) {                                  # 更新：先收起桌宠，加装过的功能照样带上
+    $extras = (& $python -c 'from woban import cli_manage, pet; pet.stop(); print(*cli_manage.installed_extras(), sep=chr(44))' | Select-Object -Last 1)
+    $extras = if ($extras) { "[$extras]" } else { '' }
+}
+Say '2/3 安装程序' '2/3 Installing the program'
+& $uv tool install --quiet --force --reinstall --python 3.13 "$folder$extras"
+if ($LASTEXITCODE) {
+    if ($python -and (Test-Path $python)) {
+        Stop-Here '没装上，程序可能正在用。退出 Claude 等连着它的软件，再双击一次。' 'Not installed. The program may be in use: quit Claude and other connected apps, then double-click this file again.'
+    }
+    Stop-Here '没装上。检查一下网络，再双击一次；还不行就把这个窗口截图发给帮你的人。' 'Not installed. Check your connection and double-click this file again. If it still fails, send a picture of this window to whoever helps you.'
+}
+
+Say '3/3 放好桌面图标' '3/3 Adding the desktop icon'
+$python = Join-Path (& $uv tool dir) 'woban\Scripts\python.exe'
+& $python -m woban.shortcut
+if ($LASTEXITCODE) { Stop-Here '装好了，但桌宠没出来。把这个窗口截图发给帮你的人。' 'Installed, but the pet could not start. Send a picture of this window to whoever helps you.' }
+Write-Host ''
+Say '装好了。桌宠在屏幕右下角，跟着它打开的窗口走就行。' 'Done. Your pet is at the bottom right of your screen. Follow the window it opens.' 'Green'
+Say '以后双击桌面上的“窝伴”打开它。' 'From now on, double-click Woban on your desktop.' 'Green'
+Finish 0
