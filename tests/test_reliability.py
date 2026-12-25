@@ -1,5 +1,6 @@
 """故障分类、旧索引、并发状态、重复导出和恢复：全部使用合成数据。"""
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -92,6 +93,23 @@ def test_selective_reindex_keeps_other_documents(tmp_path, monkeypatch):
     p.write_text("replacement assignment")
     assert CI.index(con, only_paths={str(p)})["indexed"] == 1
     assert CI.search(con, "other")
+
+
+def test_a_new_lock_file_that_is_already_held_is_waited_for(tmp_path):
+    """两个一起第一次用这把锁：先到的已经锁上了，后到的看见的还是空文件。要排队等，不能报“没有权限”。"""
+    path = tmp_path / "status.lock"
+    with open(path, "a+b") as first:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(first.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(first, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(TimeoutError), local_state.file_lock(path, timeout=0.1):
+            pass
+    with local_state.file_lock(path, timeout=0):                    # 先到的走了，马上就能用
+        with pytest.raises(TimeoutError), local_state.file_lock(path, timeout=0):
+            pass
 
 
 def test_status_updates_merge_across_threads(tmp_path, monkeypatch):

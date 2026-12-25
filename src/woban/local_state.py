@@ -11,10 +11,7 @@ from pathlib import Path
 @contextlib.contextmanager
 def file_lock(path: Path, timeout: float = 10):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as f:
-        if f.tell() == 0:
-            f.write(b"0")
-            f.flush()
+    with open(path, "a+b") as f:         # 空文件也能锁，不往里写：Windows 上别人锁着的时候写会报“没有权限”
         end = time.monotonic() + timeout
         while True:
             try:
