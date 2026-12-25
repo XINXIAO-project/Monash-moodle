@@ -188,7 +188,7 @@ def test_other_pythons_settings_do_not_reach_the_pet(monkeypatch, tmp_path):
     monkeypatch.setenv("PYTHONHOME", "C:/other")
     monkeypatch.chdir(tmp_path)
     assert cli.main(["pet", "run"]) == 0 and seen[0][0]["PYTHONHOME"] == "C:/other"
-    assert seen[0][1] == pet.HOME.resolve()                                       # 子进程不会从启动它的文件夹里找模块
+    assert seen[0][1].resolve() == pet.HOME.resolve()                                       # 子进程不会从启动它的文件夹里找模块
     monkeypatch.setattr(pet.sys, "flags", types.SimpleNamespace(isolated=1))
     assert pet.main([]) == 0 and "PYTHONHOME" not in seen[1][0]
     pet.LOCK_FILE.unlink()

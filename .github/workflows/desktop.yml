@@ -47,6 +47,21 @@ jobs:
         shell: bash
         run: |
           for folder in "$HOME/Library/Application Support/Google/Chrome" "$HOME/.config/google-chrome"; do mkdir -p "$folder"; touch "$folder/First Run"; done
+      - name: 离开第一次开机的设置画面（ARM 的 Windows 停在那里，没有任务栏）
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        shell: powershell
+        run: |
+          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE | Out-Null
+          Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE DisablePrivacyExperience 1 -Type DWord
+          $find = Add-Type -PassThru -Name Win -Namespace Check -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string w);'
+          Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+          Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          for ($i = 0; $i -lt 30 -and $find::FindWindow('Shell_TrayWnd', $null) -eq 0; $i++) {
+            if ($i -eq 5) { Start-Process explorer.exe }
+            Start-Sleep 1
+          }
+          "taskbar: $($find::FindWindow('Shell_TrayWnd', $null) -ne 0)"
+          exit 0
       - name: 下载和解压（用这份代码打出发布时的那个压缩包）
         shell: bash
         run: |

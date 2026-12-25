@@ -104,6 +104,14 @@ def panel_menu(words: dict[str, str]):
     return lambda word: conn.send_and_get_reply(new_method_call(menu, "Event", "isvu", (numbers[words[word]], "clicked", ("s", ""), 0)), timeout=5)
 
 
+def taskbar() -> bool:
+    """GitHub 的 ARM 电脑停在第一次开机的设置画面时，Windows 还没有任务栏，图标没有地方放。"""
+    if not WINDOWS:
+        return True
+    import ctypes
+    return bool(ctypes.WinDLL("user32").FindWindowW("Shell_TrayWnd", None))
+
+
 def look() -> int:
     os.environ["WOBAN_NO_UPDATE_CHECK"] = "1"
     from woban import desk, jobs, pet, pet_alerts, units
@@ -154,6 +162,12 @@ def look() -> int:
         if sys.platform == "darwin":
             windows = mac_windows()
             check(f"only the pet and its card are on the screen, in front {windows}", len(windows) == 2 and all(layer > 0 for layer, *_ in windows))
+        if not taskbar():
+            say("SKIP this Windows has no taskbar: the icon, minimising and notifications were not tried")
+            p.clicks.put("away")
+            yield 2500
+            check("without a taskbar the pet stays on the desktop", p.root.state() == "normal" and p.root.winfo_viewable())
+            return
         check("there is an icon", p.tray and p.tray.shown)
         if not p.tray:
             return
@@ -315,7 +329,8 @@ def press_update(folder: Path) -> None:
 
 
 def update() -> int:
-    from woban import pet, updater
+    from woban import pet, update_check, updater
+    update_check.clear()             # 上一步由系统启动的桌宠没有 CI 这个变量，可能刚查过；6 小时内不会再查
     folder = OUT / "hub"
     folder.mkdir()
     check("this copy can update itself", updater.can_update())
