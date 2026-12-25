@@ -45,3 +45,26 @@ def no_real_autostart(monkeypatch, tmp_path):
     from woban import startup
     monkeypatch.setattr(startup, "SWITCHES", r"Software\woban-test")
     monkeypatch.setattr(startup, "_folder", lambda: tmp_path / "startup")
+
+
+KEPT: list = []
+
+
+@pytest.fixture(autouse=True)
+def closed_windows_are_not_freed(monkeypatch):
+    """macOS 会去翻关掉的窗口留在菜单栏里的菜单。那时它的 Tcl 已经释放的话，整个测试进程就崩了，所以一直留着。
+    桌宠自己从打开到退出只有一个窗口，没有这回事。"""
+    from woban import pet
+    start = pet.open_window
+
+    def open_window(tk):
+        root = start(tk)
+        if hasattr(root, "tk"):
+            KEPT.append(root.tk)
+        return root
+    before = len(KEPT)
+    monkeypatch.setattr(pet, "open_window", open_window)
+    yield
+    for old in KEPT[before:]:                      # 定好的事不能再做，不然后面每个测试都替它们跑一遍
+        for later in old.splitlist(old.call("after", "info")):
+            old.call("after", "cancel", later)
