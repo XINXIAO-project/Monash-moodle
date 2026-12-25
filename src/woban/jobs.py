@@ -83,7 +83,8 @@ def tracked_courses(con, courses: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- 同步
 
-def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False, refresh_google: bool = False, retry_failures: list | None = None) -> dict:
+def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False, refresh_google: bool = False, retry_failures: list | None = None, quick: bool = False) -> dict:
+    """quick：自动同步用，多数时候只看有变化的活动（见 syncer.CourseSync._changed）。"""
     client, con = MoodleClient(), db_connect()
     try:
         courses = load_courses(client, con)
@@ -97,15 +98,17 @@ def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False
             if cmids == set():
                 continue
             log(f"Moodle {course_code(course) or course_folder(course)}")
-            sync = CourseSync(client, con, course, dry_run=dry_run, log=log, only_cmids=cmids)
+            sync = CourseSync(client, con, course, dry_run=dry_run, log=log, only_cmids=cmids, quick=quick)
             stats = sync.run()
+            whole = sync.only_cmids is None
             if not dry_run and retry_failures is None:
-                from . import google_export
-                econ = edlib.db_connect()
-                try:
-                    google_export.sync_course(con, course, ed_conn=econ, refresh=refresh_google, log=log)
-                finally:
-                    econ.close()
+                if whole or stats.links:
+                    from . import google_export
+                    econ = edlib.db_connect()
+                    try:
+                        google_export.sync_course(con, course, ed_conn=econ, refresh=refresh_google, log=log)
+                    finally:
+                        econ.close()
                 write_links_md(con, course["id"], course_folder(course))
             if not dry_run:
                 from . import changes
@@ -114,7 +117,8 @@ def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False
             total["downloaded"] += stats.downloaded
             total["bytes"] += stats.bytes
             total["removed"] += stats.removed
-            total["too_large"] += stats.too_large
+            total["too_large"] += stats.too_large if whole else con.execute(
+                "SELECT COUNT(*) FROM skipped WHERE course_id=? AND reason='size'", (course["id"],)).fetchone()[0]
             total["skipped_types"] += stats.skipped_types
             total["new_skips"] += sync.new_skips[:50]
             total["errors"] += len(stats.errors)
@@ -166,8 +170,8 @@ def have_ed_token() -> bool:
     return bool(os.environ.get("ED_TOKEN")) or edlib.TOKEN_FILE.exists()
 
 
-def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False) -> dict:
-    """能同步的都同步一遍。另一个进程正在同步就直接返回。"""
+def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False, quick: bool = False) -> dict:
+    """能同步的都同步一遍。另一个进程正在同步就直接返回。quick 见 sync_moodle。"""
     if not _lock():
         log("另一个同步正在进行，这次跳过")
         return read_status()
@@ -193,7 +197,7 @@ def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False
         elif load_settings().get("use_ed", True):
             status["errors"]["ed"] = "还没设置 Ed 令牌（monash login ed；不用 Ed 就 monash config use_ed false）"
         try:
-            status["moodle"] = ({**sync_moodle(log, refresh_google=refresh_google, **retry_args("moodle")), "at": now_iso()}
+            status["moodle"] = ({**sync_moodle(log, refresh_google=refresh_google, quick=quick, **retry_args("moodle")), "at": now_iso()}
                                 if needed("moodle") else previous.get("moodle", {}))
         except MoodleAuthError as e:
             status["errors"]["moodle"] = str(e)
@@ -226,9 +230,9 @@ def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False
         except Exception as e:  # noqa: BLE001
             status["errors"]["index"] = f"{type(e).__name__}: {e}"
         status["last_sync"] = now_iso()  # 兼容旧客户端：这是尝试时间
-        partial = bool(status["errors"]) or any(
+        partial = bool(status["errors"]) or any(        # 扫描件里读不出文字，不算同步没成：文件已经下好了，再试也一样
             isinstance(v, dict) and (v.get("failed") or v.get("errors"))
-            for k, v in status.items() if k != "errors")
+            for k, v in status.items() if k not in ("errors", "index"))
         status["sync_state"] = "partial" if partial else "complete"
         if not partial:
             status["last_complete_sync"] = status["last_sync"]

@@ -20,7 +20,7 @@ WORDS = {
         "m_on": "已连接", "m_out": "登录过期了", "m_join": "连接", "m_again": "重新登录", "m_manage": "管理", "m_last": "上次更新：{t}",
         "c_mail": "连接学校邮箱", "c_ontrack": "连接 OnTrack", "c_attendance": "连接考勤",
         "c_mail_1": "会在你平时用的浏览器里打开 Google 的页面。选学校邮箱，像平时一样登录",
-        "c_mail_2": "页面上可能写着“Google 尚未验证此应用”。个人做的应用没有做 Google 的收费审核，所以会这样写。应用名应该是“窝伴 Woban”，写的是别的名字就不要继续。愿意继续就点“高级”（Advanced），再点最下面那行“转至 窝伴 Woban（不安全）”（Go to 窝伴 Woban (unsafe)）",
+        "c_mail_2": "页面上可能写着“Google 尚未验证此应用”。窝伴还没有经过 Google 的审核，所以会这样写。应用名应该是“窝伴 Woban”，写的是别的名字就不要继续。愿意继续就点“高级”（Advanced），再点最下面那行“转至 窝伴 Woban（不安全）”（Go to 窝伴 Woban (unsafe)）",
         "c_mail_3": "允许读取邮件，点“继续”",
         "c_mail_note": "只要读取的权限，不能发信，也不能删信。每次只看收件箱里最新的 5 封，直接从 Google 读，不存到这台电脑上，也不经过别人。",
         "c_mail_manage": "你开过让 AI 软件准备邮件和改标签的权限，这次会一起要。窝伴的窗口只读，每次只看最新的 5 封，不存到这台电脑上。",
@@ -34,6 +34,7 @@ WORDS = {
         "c_start": "正在准备", "c_install": "正在安装需要的组件，一两分钟就好", "c_browser": "正在下载浏览器组件，大约 150 MB，要几分钟",
         "c_sign": "登录窗口已经打开。登录好以后窗口会自己关掉，这一页也会自己更新。", "c_sign_mail": "在浏览器里登录学校邮箱，允许读取邮件。好了以后回到这里，这一页会自己更新。",
         "c_first": "登录好了，正在取第一批内容", "c_failed": "没有连接成功。可能是窗口关掉了，或者等得太久。可以再试一次。",
+        "c_failed_mail": "没有连接成功。可能是网页关掉了，或者等得太久，可以再试一次。如果是 Google 不让继续，多半是名额满了：审核通过以前，它一共只让 100 个人连接。别的功能不受影响。",
         "c_not_installed": "组件没有装上。检查一下网络和磁盘空间，再试一次。", "c_offline": "连不上，检查一下网络再试。",
         "c_leave": "断开连接", "c_leave_mail": "会删掉这台电脑上的邮箱登录。Gmail 里的邮件不受影响。",
         "c_leave_ontrack": "会删掉这台电脑上的 OnTrack 登录和任务清单。OnTrack 网站上的东西不受影响。",
@@ -71,7 +72,7 @@ WORDS = {
         "m_on": "Connected", "m_out": "Sign-in has expired", "m_join": "Connect", "m_again": "Sign in again", "m_manage": "Manage", "m_last": "Last updated {t}",
         "c_mail": "Connect your university mail", "c_ontrack": "Connect OnTrack", "c_attendance": "Connect attendance",
         "c_mail_1": "A Google page opens in your usual browser. Choose your university account and sign in as usual",
-        "c_mail_2": "It may say “Google hasn’t verified this app”. That is because Woban has not been through Google’s paid review. The app name should be 窝伴 Woban; stop if it is anything else. If you are happy to go on, choose Advanced, then “Go to 窝伴 Woban (unsafe)” at the bottom",
+        "c_mail_2": "It may say “Google hasn’t verified this app”. That is because Woban has not been through Google’s review yet. The app name should be 窝伴 Woban; stop if it is anything else. If you are happy to go on, choose Advanced, then “Go to 窝伴 Woban (unsafe)” at the bottom",
         "c_mail_3": "Allow it to read your mail, then choose Continue",
         "c_mail_note": "It only asks to read. It cannot send or delete mail. It looks only at the newest 5 messages in your inbox, straight from Google, and does not save them on this computer.",
         "c_mail_manage": "You allowed AI apps to prepare mail and change labels, so it asks for that again. This window only reads the newest 5 messages and does not save them on this computer.",
@@ -85,6 +86,7 @@ WORDS = {
         "c_start": "Getting ready", "c_install": "Installing what it needs. This takes a minute or two", "c_browser": "Downloading a browser component, about 150 MB. This takes a few minutes",
         "c_sign": "The sign-in window is open. It closes by itself when you are done, and this page updates by itself.", "c_sign_mail": "Sign in to your university mail in the browser and allow reading. Then come back here. This page updates by itself.",
         "c_first": "Signed in. Getting your first items", "c_failed": "Not connected. The window may have been closed, or it took too long. You can try again.",
+        "c_failed_mail": "Not connected. The page may have been closed, or it took too long. You can try again. If Google did not let you go on, its limit is probably reached: until its review, only 100 people can connect. Everything else keeps working.",
         "c_not_installed": "What it needs could not be installed. Check your connection and disk space, then try again.", "c_offline": "No connection. Check your network and try again.",
         "c_leave": "Disconnect", "c_leave_mail": "This deletes the mail sign-in on this computer. Your mail in Gmail stays.",
         "c_leave_ontrack": "This deletes the OnTrack sign-in and task list on this computer. Nothing changes on the OnTrack website.",
@@ -124,7 +126,7 @@ STATUS = {
 
 STYLE = """
 .many a{padding:8px 11px 9px}.many .find{flex:0 1 300px;min-width:0}.many .find input{min-width:0}
-@media(max-width:1000px){.many>div{flex-wrap:wrap;padding:8px 12px 0}.many svg{display:none}.many .find{flex:1 0 100%;margin:0 0 6px;order:-1}.many nav{flex-wrap:wrap}}
+@media(max-width:1100px){.many>div{flex-wrap:wrap;padding:8px 12px 0}.many svg{display:none}.many .find{flex:1 0 100%;margin:0 0 6px;order:-1}.many nav{flex-wrap:wrap}}
 .fold{border-top:1px solid var(--rule)}.fold:last-of-type{border-bottom:1px solid var(--rule)}
 .fold>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;padding:14px 8px;list-style:none}.fold>summary::-webkit-details-marker{display:none}
 .fold>summary>b{flex:1 1 200px}.fold>summary::after{content:"+";width:20px;margin-left:auto;font-size:20px;line-height:1;text-align:center;color:var(--soft)}.fold[open]>summary::after{content:"–"}
@@ -198,7 +200,8 @@ class Pages(desk_pages.Pages):
             stop = f'<div class="gap">{self.button("cancel-join", t("c_cancel"), quiet=True, to=name)}</div>' if (name, s["step"]) == ("mail", "sign") else ""
             wait = f'<p class="soft">{t("c_wait")}</p>' if s["step"] in ("start", "install", "browser") else ""
             return self.shell(t(f"c_{name}"), self.head(t(f"c_{name}")) + f'<p role="status">{esc(words)}</p>{wait}{stop}', "settings")
-        failed = f'<div class="say" role="status"><p>{esc(t(s["failed"]))}</p></div>' if s["failed"] else ""
+        why = "c_failed_mail" if (name, s["failed"]) == ("mail", "c_failed") else s["failed"]
+        failed = f'<div class="say" role="status"><p>{esc(t(why))}</p></div>' if why else ""
         leave = self.fold("leave", f'<b>{t("c_leave")}</b>', f'<div><p>{esc(t(f"c_leave_{name}"))}</p><div class="gap">{self.button("leave", t("c_leave"), to=name)}</div></div>')
         leave = f'<div class="part">{leave}</div>' if s["on"] else ""
         if s["on"] and s["problem"] != "out":
@@ -270,7 +273,7 @@ class Pages(desk_pages.Pages):
         t, items = self.t, box["items"]
         out, site = [self._top("mail", s)], f'<p class="gap"><a {self.out(box["url"])}>{t("mail_all")} ↗</a></p>'
         if not items:
-            return self.shell(t("mail"), "".join(out) + f'<p class="soft">{t("looking") if s["busy"] else t("l_empty")}</p>{site}', "mail")
+            return self.shell(t("mail"), "".join(out) + ("" if s["busy"] else f'<p class="soft">{t("l_empty")}</p>') + site, "mail")
         wants = [x for x in items if x["do"] or x["ask"]]
         folds = ""
         for x in items:
@@ -305,7 +308,7 @@ class Pages(desk_pages.Pages):
         t = self.t
         out = [self._top("ontrack", s)]
         if not units:
-            out.append(f'<p class="soft">{t("looking") if s["busy"] else t("o_empty")}</p>')
+            out.append("" if s["busy"] else f'<p class="soft">{t("o_empty")}</p>')
             return self.shell("OnTrack", "".join(out), "ontrack")
         wants = [(u["course"], x) for u in units for x in u["tasks"] if x["wants"]]
         out.append(f'<h2>{t("o_wants")}</h2><div style="margin-top:10px">{self.rows([self.task(x, course) for course, x in wants])}</div>' if wants else f'<p>{t("o_none")}</p>')

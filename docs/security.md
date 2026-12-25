@@ -164,9 +164,15 @@ Tests: `tests/test_desk.py::test_buttons_only_work_from_our_own_page`,
 
 The report on the check page and `monash doctor` are made to be passed on. `doctor.scrub` removes
 tokens, cookies, session keys and calendar links from every error, also from a check that crashed. The
-report contains versions, unit codes, counts and dates.
+report contains versions, unit codes, counts and dates. It does not name the student: not the account,
+and the home folder is written as `~`.
+
+The pet has no terminal to print errors to, so it keeps them in `data/errors.log` on the same computer,
+through the same `scrub`. The report includes the last three.
 
 Tests: `tests/test_doctor.py::test_scrub_hides_credentials`,
+`tests/test_doctor.py::test_the_report_names_nobody`,
+`tests/test_errors.py::test_an_error_is_noted_once_and_without_tokens`,
 `tests/test_doctor.py::test_mcp_log_surfaces_recent_errors_scrubbed`,
 `tests/test_security.py::test_scrub_also_hides_ed_token_headers`,
 `tests/test_security.py::test_doctor_scrubs_sesskey_and_crashed_checks`,

@@ -18,9 +18,15 @@ from .keepalive_service import _platform, system_lang, windowless
 from .paths import HOME
 
 
+def command(show: bool = True) -> list[str]:
+    """点图标时运行的命令。show=False 是开机时自己出现用的（见 startup.py），不打开窗口。
 
-def command() -> list[str]:
-    return windowless([*pet.command(), "show"], wait=False)
+    -I：不理会电脑上给别的 Python 设的 PYTHONHOME、PYTHONPATH，也不从当前文件夹里找模块。Linux 是在用户的主目录里启动它的，
+    那里有个练习用的 random.py 的话，桌宠就打不开了。
+    """
+    python, *rest = pet.command()
+    cmd = [python, "-I", *rest]
+    return windowless([*cmd, "show"], wait=False) if show else cmd
 
 
 def _folder(number: int) -> Path | None:
@@ -35,7 +41,16 @@ def places(name: str) -> list[Path]:
         return [folder / f"{name}.lnk" for folder in (_folder(0x10), _folder(0x02)) if folder]      # 桌面、开始菜单的“程序”
     if _platform() == "mac":
         return [Path.home() / "Applications" / f"{name}.app"]
-    return [Path.home() / ".local" / "share" / "applications" / "woban.desktop"]
+    return [Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications" / "woban.desktop"]
+
+
+def icon() -> Path:
+    """图标的图片，放在数据目录里。"""
+    windows = _platform() == "windows"
+    path = HOME / ("pet.ico" if windows else "pet.png")
+    HOME.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(pet_art.ico() if windows else pet_art.png(256))
+    return path
 
 
 def _link(path: Path, cmd: list[str], icon: Path) -> None:
@@ -89,26 +104,38 @@ def _app(path: Path, cmd: list[str], name: str) -> None:
     run.chmod(0o755)
 
 
+def entry(cmd: list[str], env: dict[str, str] | None = None) -> str:
+    """一个 .desktop 文件。TryExec：程序没了的话，桌面自己会忽略它。"""
+    line = [*(["env", *(f"{k}={v}" for k, v in env.items())] if env else []), *cmd]
+    return (f"[Desktop Entry]\nType=Application\nName={NAMES['en']}\nName[zh]={NAMES['zh']}\nIcon={icon()}\nExec={' '.join(map(_quoted, line))}\n"
+            f"TryExec={cmd[0]}\nTerminal=false\nCategories=Education;\n")
+
+
+def _make(path: Path, name: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _platform() == "windows":
+        _link(path, command(), icon())
+    elif _platform() == "mac":
+        _app(path, command(), name)
+    else:
+        path.write_text(entry(command()), encoding="utf-8", newline="\n")
+
+
 def add() -> list[Path]:
     """放好图标，返回放在了哪里。再运行一次会更新成现在的安装位置。"""
-    done, name = [], NAMES[system_lang()]
-    HOME.mkdir(parents=True, exist_ok=True)
+    name = NAMES[system_lang()]
     remove()                                      # 换过系统语言的话，别留下两个
     for path in places(name):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if _platform() == "windows":
-            icon = HOME / "pet.ico"
-            icon.write_bytes(pet_art.ico())
-            _link(path, command(), icon)
-        elif _platform() == "mac":
-            _app(path, command(), name)
-        else:
-            icon = HOME / "pet.png"
-            icon.write_bytes(pet_art.png(256))
-            path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nIcon={icon}\nExec={' '.join(map(_quoted, command()))}\n"
-                            "Terminal=false\nCategories=Education;\n", encoding="utf-8", newline="\n")
-        done.append(path)
-    return done
+        _make(path, name)
+    return places(name)
+
+
+def renew() -> None:
+    """已经有的图标照现在的位置重写，用户删掉了的不再放回来。"""
+    for name in NAMES.values():
+        for path in places(name):
+            if path.exists():
+                _make(path, name)
 
 
 def installed() -> bool:
@@ -134,10 +161,12 @@ def main() -> int:
     if (why := pet.problem()):
         print(why)
         return 1
+    from . import startup
     try:
         add()
     except OSError as e:                          # 图标放不上不该挡住使用
         print(f"桌面图标没放成（{e}），桌宠照样能用")
+    startup.refresh()                             # 以前开过“开机时出现”的，换成现在的位置
     if not pet.start():
         pet.show()
     return 0

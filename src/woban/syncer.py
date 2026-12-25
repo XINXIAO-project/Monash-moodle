@@ -55,6 +55,8 @@ SKIP_MODULES = {"forum", "quiz", "lti", "shadow", "feedback", "choice", "attenda
 # 课程页上链到本站这几类活动的链接，跟进去把内容存下来，而不是只记一个链接
 MOD_LINK_RE = re.compile(r"/mod/(resource|page|folder|book)/view\.php")
 FOLDER_REFRESH_DAYS = 7          # 文件夹整包下载最多每 7 天重下一次（Moodle 不给文件夹的修改时间）
+WHOLE_HOURS = 3                  # 自动同步隔这么久才把每个活动都问一遍，中间几次只看有必要看的（见 CourseSync._changed）
+RECENT_DAYS = 14                 # 这些天里来过新文件的活动每次都看：刚传的文件最可能再换一版
 ASSETS = "assets"                # 页面里的图片放在课程目录的 assets/，按内容哈希命名，相同的只存一份
 
 
@@ -200,8 +202,10 @@ class SyncStats:
 
 
 class CourseSync:
-    def __init__(self, client: MoodleClient, con, course: dict, *, dry_run: bool = False, log=print, only_cmids: set[int] | None = None):
+    def __init__(self, client: MoodleClient, con, course: dict, *, dry_run: bool = False, log=print, only_cmids: set[int] | None = None, quick: bool = False):
         self.only_cmids = only_cmids
+        self.quick = quick
+        self.fresh: set[str] = set()               # 快的一轮里，还没看过的和要补下的活动
         self.c = client
         self.con = con
         self.course = course
@@ -243,6 +247,8 @@ class CourseSync:
         cms = {str(cm["id"]): cm for cm in state["cm"]}
         self.cms = cms
         sections = {s["number"]: s for s in state["section"]}
+        if self.quick and not self.dry and self.only_cmids is None:
+            self.only_cmids = self._changed(state)
         if not self.dry and self.only_cmids is None:
             self.clean_partials()
             # 说明表每轮重写（Google 导出的记录由 google_export 自己管）
@@ -267,7 +273,7 @@ class CourseSync:
                     self.log(f"  ! {cm.get('name')}: {e}")
 
         # label、CMS 块和每个活动的说明文字只在课程页 HTML 里
-        if self.only_cmids is None:
+        if self.only_cmids is None or self.fresh:
             self.scan_section_pages(state, layout, cms)
         if not self.dry and self.only_cmids is None:
             self.mark_removed()
@@ -277,7 +283,40 @@ class CourseSync:
             self.con.commit()
         if not self.dry:
             self._close_first(before["synced_at"] if before else None)
+            self._looked(state)
         return self.stats
+
+    def _wanted(self) -> list:
+        """会影响下哪些文件的设置。改过就要整门课重新看一遍。"""
+        return [self.max_bytes, sorted(self.skip_types), self.videos, self.pages]
+
+    def _changed(self, state: dict) -> set[int] | None:
+        """自动同步每小时一次，每次都把几百个活动问一遍，对学校的服务器太重，自己也要等好几分钟。所以平时只看这几种：
+        上次整门看过以后才出现的、当时没成的、文件不在电脑上了的，和最近来过新文件的。返回它们的编号，该整门看了就返回 None。"""
+        whole = get_state(self.con, f"whole:{self.cid}")
+        if not whole or self.first is None or whole["want"] != self._wanted() or _ts(now_iso()) - _ts(whole["at"]) >= WHOLE_HOURS * 3600:
+            return None
+        shown = {str(x) for sec in state["section"] for x in sec.get("cmlist") or []}
+        self.fresh = {x for x in shown if x in self.cms and self.cms[x].get("uservisible") is not False} - set(whole["cms"])
+        recent = set()
+        for r in self.con.execute("SELECT cmid, path, synced_at FROM files WHERE course_id=? AND cmid IS NOT NULL AND removed_at IS NULL", (self.cid,)):
+            if not (FILES_DIR / r["path"]).exists():
+                self.fresh.add(str(r["cmid"]))
+            elif r["synced_at"] > self.first["at"] and _ts(now_iso()) - _ts(r["synced_at"]) < RECENT_DAYS * 86400:
+                recent.add(int(r["cmid"]))
+        return recent | {int(x) for x in self.fresh}
+
+    def _looked(self, state: dict) -> None:
+        """记下看过哪些活动，之后快的几轮就不用再问。没成的不记，下一轮接着看；哪一页没打开，那一页上的都不算看过。"""
+        if self.only_cmids is not None and not self.quick:
+            return
+        missed = {str(x) for sec in state["section"] if self.went.get((sec.get("sectionurl") or "").split("#", 1)[0]) is False for x in sec.get("cmlist") or []}
+        seen = {x for x, ok in self.went.items() if ok and x in self.cms}
+        if self.only_cmids is None:
+            whole = {"at": now_iso(), "want": self._wanted(), "cms": []}
+        else:
+            whole = get_state(self.con, f"whole:{self.cid}") or {}
+        set_state(self.con, f"whole:{self.cid}", {**whole, "cms": sorted((seen | set(whole["cms"])) - missed)})
 
     def _close_first(self, before: str | None) -> None:
         """记下第一次同步是什么时候结束的：那时候下来的不算新课件（见 todo.new_files）。
@@ -777,9 +816,12 @@ class CourseSync:
         return {"assign": "mod_assign/", "page": "mod_page/", "book": "mod_book/"}[mod]
 
     def scan_section_pages(self, state: dict, layout: Layout, cms: dict) -> None:
+        """每一节的网页都看一遍。快的一轮只看有新活动的那几页，也只收新活动的东西。"""
         pages: dict[str, None] = {}
         for sec in state["section"]:
             if not sec.get("cmlist") or not sec.get("sectionurl"):
+                continue
+            if self.only_cmids is not None and self.fresh.isdisjoint(map(str, sec["cmlist"])):
                 continue
             pages[sec["sectionurl"].split("#", 1)[0]] = None
         for page_url in pages:
@@ -795,7 +837,7 @@ class CourseSync:
                 continue
             for cmid, links in found.items():
                 cm = cms.get(cmid)
-                if not cm:
+                if not cm or (self.only_cmids is not None and cmid not in self.fresh):
                     continue
                 num = cm.get("sectionnumber")
                 folder = layout.folders.get(num, "General")

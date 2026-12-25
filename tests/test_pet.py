@@ -1,4 +1,4 @@
-"""桌宠：提醒规则、画面、启动项；有图形桌面时再真的开一次窗口。"""
+"""桌宠：提醒规则、画面；有图形桌面时再真的开一次窗口。"""
 import sys
 import time
 import types
@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import pytest
 
 from woban import cli, desk, pet, pet_alerts as A, pet_art, todo
+from woban.keepalive_service import windowless
 from woban.pet_moves import PACKS
 
 NOON = datetime(2026, 9, 14, 12).timestamp()
@@ -120,41 +121,6 @@ def test_state_survives_damage():
     pet.STATE_FILE.unlink()
 
 
-def test_autostart_on_windows(monkeypatch):
-    values: dict = {}
-
-    class Key:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-    def missing(key, name):
-        if name not in values:
-            raise FileNotFoundError
-    fake = types.SimpleNamespace(
-        HKEY_CURRENT_USER=1, REG_SZ=1, KEY_SET_VALUE=2, OpenKey=lambda *a: Key(), CreateKey=lambda *a: Key(),
-        SetValueEx=lambda k, n, r, t, v: values.update({n: v}),
-        QueryValueEx=lambda k, n: (missing(k, n), values[n]), DeleteValue=lambda k, n: (missing(k, n), values.pop(n)))
-    monkeypatch.setitem(sys.modules, "winreg", fake)
-    monkeypatch.setattr(pet, "_platform", lambda: "windows")
-    with pytest.raises(ValueError, match="WOBAN_HOME"):
-        pet.set_autostart(True)
-    monkeypatch.delenv("WOBAN_HOME")
-    pet.set_autostart(True)
-    assert pet.autostart() and "woban.pet" in values[pet.RUN_NAME]
-    pet.set_autostart(False)
-    pet.set_autostart(False)
-    assert not pet.autostart()
-
-
-@pytest.mark.parametrize("system", ["mac", "other"])
-def test_autostart_files(monkeypatch, system):
-    monkeypatch.setattr(pet, "_platform", lambda: system)
-    monkeypatch.delenv("WOBAN_HOME")
-    pet.set_autostart(True)
-    assert pet.autostart() and b"woban.pet" in pet._autostart_file().read_bytes()
-    pet.set_autostart(False)
-    assert not pet.autostart()
-
-
 def test_materials_only_has_no_pet(monkeypatch, capsys):
     monkeypatch.setattr(pet, "load_settings", lambda: {"materials_only": True})
     assert pet.problem() and pet.main([]) == 1
@@ -240,6 +206,38 @@ def test_failed_check_keeps_the_last_list_and_the_pet(window):
     assert any(t.startswith("Checked at") for t in _texts(p.card))
 
 
+def test_a_failed_check_is_tried_again_soon(window, monkeypatch):
+    p, waits = window, []
+    monkeypatch.setattr(p, "later", lambda name, ms, fn: waits.append(ms // 1000) if name == "refresh" else None)
+
+    def check(got):
+        p.inbox.put(got)
+        p.receive()
+    for _ in range(6):                                                            # 电脑刚开机，网络还没通
+        check(OSError("offline"))
+    assert waits == [20, 40, 80, 160, 300, 300]
+    check({"due": []})
+    check(OSError("offline"))
+    assert waits[6:] == [20]
+
+
+def test_a_check_cut_off_halfway_is_not_a_quiet_week(monkeypatch):
+    from woban import features, mcp_server
+    from woban.moodlelib import MoodleError
+
+    def broken(*a, **k):
+        raise MoodleError("reset")
+    monkeypatch.setattr(features, "due", broken)
+    monkeypatch.setattr(features, "assignments", lambda c, course: [])
+    monkeypatch.setattr(features, "headlines", lambda c, course, since: [])
+    monkeypatch.setattr(mcp_server, "study_todo", lambda: todo.build(object(), []))
+    monkeypatch.setattr(pet, "read_ed", lambda: None)
+    with pytest.raises(ConnectionError):
+        pet.fetch()
+    monkeypatch.setattr(features, "due", lambda *a, **k: [])
+    assert pet.fetch()["due"] == []
+
+
 def test_pet_stays_on_screen_and_hides_while_presenting(window):
     p = window
     p.place(10 ** 6, -10 ** 6)
@@ -255,6 +253,27 @@ def test_pet_stays_on_screen_and_hides_while_presenting(window):
     assert not pet.STOP_FILE.exists()
 
 
+def test_the_place_survives_a_screen_that_comes_and_goes(window, monkeypatch):
+    p, screens = window, [(0, 0, 4000, 2000)]
+    monkeypatch.setattr(p, "area", lambda: screens[0])
+
+    def look():
+        p.step = 3
+        p.tick()
+        return p.x, p.y
+    look()
+    p.place(3000, 900)
+    p.remember()
+    screens[0] = (0, 0, 1000, 800)                                                # 拔掉了右边的显示器，或者开机时它还没亮
+    assert look() == (1000 - p.w, 800 - p.h)
+    screens[0] = (0, 0, 4000, 2000)
+    assert look() == (3000, 900)
+    screens[0] = (0, 0, 1000, 800)
+    look()
+    p.quit()
+    assert (pet.load_state()["x"], pet.load_state()["y"]) == (3000, 900)
+
+
 def test_right_click_menu(window, monkeypatch):
     p, shown = window, []
     monkeypatch.setattr(p.tk.Menu, "tk_popup", lambda self, x, y: shown.append(self))
@@ -262,7 +281,15 @@ def test_right_click_menu(window, monkeypatch):
     m = shown[0]
     items = {m.entrycget(i, "label"): i for i in range(m.index("end") + 1) if m.type(i) != "separator"}
     assert list(items) == ["Check now", "Sync files", "Do not disturb today", "Stay on top", "Start with the computer", "Size", "Looks and moves", "Rename", "Quit"]
-    assert m.entrycget(items["Start with the computer"], "state") == "disabled"      # 测试设了 WOBAN_HOME
+    m.invoke(items["Start with the computer"])
+    assert p.startup.is_on()
+    m.invoke(items["Start with the computer"])
+    assert not p.startup.is_on()
+    pages = []
+    monkeypatch.setattr(p, "go", pages.append)
+    monkeypatch.setattr(p.startup, "turn", lambda on: "start_failed")
+    m.invoke(items["Start with the computer"])
+    assert pages == ["/settings?said=start_failed"]
     m.invoke(items["Do not disturb today"])
     m.invoke(items["Stay on top"])
     saved = pet.load_state()
@@ -309,7 +336,7 @@ def test_pet_never_opens_a_console_window(tmp_path, monkeypatch):
                 return text
             time.sleep(0.05)
     assert ctypes.windll and pet.start() and result() == "False"
-    subprocess.run(pet.windowless(probe, wait=False), check=True, timeout=15)
+    subprocess.run(windowless(probe, wait=False), check=True, timeout=15)
     assert result() == "False"
 
 
@@ -330,7 +357,7 @@ class FakeTask:
     def running(self):
         return self.on
 
-    def start(self):
+    def start(self, gently=False):
         if self.on:
             return False
         self.on, self.code = True, None

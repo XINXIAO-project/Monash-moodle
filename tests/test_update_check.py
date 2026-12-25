@@ -36,6 +36,13 @@ def test_checks_every_few_hours_and_survives_network_errors(tmp_path, monkeypatc
         raise OSError("no network")
     monkeypatch.setattr(U, "fetch_release", down)
     assert U.refresh(force=True)["latest"] == "99.0.0"        # 没网就沿用上次的结果
+    monkeypatch.setattr(U, "fetch_release", lambda timeout=5: calls.append(1) or REL)
+    U.refresh()
+    assert len(calls) == 1
+    now = time.time()
+    monkeypatch.setattr(U.time, "time", lambda: now + U.AGAIN + 1)
+    U.refresh()
+    assert len(calls) == 2                                    # 开机时没网，不用等 6 小时
     U.clear()
     assert U.available() is None
 
@@ -127,6 +134,8 @@ def test_git_never_asks_for_a_password(monkeypatch):
     monkeypatch.setattr(U.subprocess, "run", run)
     assert U._tag_from_git(1) == "v2.10.0"
     assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0" and seen["env"]["GCM_INTERACTIVE"] == "never" and seen["stdin"] == U.subprocess.DEVNULL
+    assert "https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git" in seen["cmd"]           # 写明账号，不用问是哪个
+    assert "@github.com" not in U.package_spec()                                                          # 给别人用的安装命令里不写
     monkeypatch.setattr(U.shutil, "which", lambda name: None)
     assert U._tag_from_git(1) is None
 
@@ -145,9 +154,10 @@ def test_update_survives_the_tool_environment_being_replaced(monkeypatch):
     # command needs afterwards has to be loaded before the install starts.
     import subprocess
     import sys
-    from woban import cli, updater
+    from woban import cli, pet, updater
 
     cleared = []
+    monkeypatch.setattr(pet, "stop", lambda: False)
     monkeypatch.setattr(updater, "can_update", lambda: False)
     monkeypatch.setattr(U, "clear", lambda: cleared.append(True))
     monkeypatch.setattr(cli.os, "name", "posix")

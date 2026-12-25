@@ -4,6 +4,7 @@
 mode="${1:-install}"
 cd "$(dirname "$0")/.." || exit 1
 export PYTHONUTF8=1 UV_PYTHON_PREFERENCE=only-managed PATH="$PATH:$HOME/.local/bin"      # 系统里的 Python 可能没装窗口组件
+unset PYTHONHOME PYTHONPATH      # 给电脑上别的 Python 设的，会让我们的打不开
 if [ "$(uname)" = Darwin ]; then
   mac=1 again="双击一次" again_en="double-click this file again" language="$(defaults read -g AppleLanguages 2>/dev/null | sed -n 2p | tr -d ' "')"
 else
@@ -29,7 +30,10 @@ if [ "$mode" = uninstall ]; then
   read -r answer
   case "$answer" in y|Y|yes|是) data=delete ;; *) data=keep ;; esac
   say_ "正在卸载窝伴" "Removing Woban"
-  said="$("$python" -m woban uninstall --data "$data")" || { echo "$said"; fail "没有卸完，按上面说的处理后再$again。" "Not finished. Follow the message above, then $again_en."; }
+  said="$("$python" -m woban uninstall --data "$data")"
+  left=$?
+  [ -z "$said" ] || { echo; echo "$said"; }
+  [ "$left" = 0 ] || fail "没有卸完。照上面说的做，再$again。" "Not finished. Do what it says above, then $again_en."
   uv tool uninstall --quiet woban || fail "没有卸完，再$again。" "Not finished. Please $again_en."
   say_ "卸好了。" "Removed."
   finish 0

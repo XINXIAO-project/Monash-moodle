@@ -1,5 +1,6 @@
 import http.cookiejar
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -59,6 +60,17 @@ def server(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_refused_request_still_gets_its_answer(server):
+    """拒绝时不读它带来的内容。对方也要看得到回的是什么，不能只看到“连接中断”。"""
+    with socket.create_connection(("127.0.0.1", server[-1].server_port), timeout=5) as link:
+        link.sendall(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\n")
+        time.sleep(0.2)                                                              # 服务早就回完话了，内容才到
+        link.sendall(b"a=1&b")
+        time.sleep(0.2)
+        answer = b"".join(iter(lambda: link.recv(65536), b""))
+    assert answer.startswith(b"HTTP/1.0 405 ")
 
 
 def test_library_groups_filters_and_escapes_titles(server):

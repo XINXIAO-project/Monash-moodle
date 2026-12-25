@@ -17,13 +17,13 @@
 
 电脑上要有 Chrome、Edge 或 Brave。不需要管理员权限。
 
-1. **下载。** 在[项目页面](https://github.com/XINXIAO-project/Monash-moodle)点绿色的 **Code**，再点 **Download ZIP**，然后把整个压缩包解压出来（右键，全部解压缩）。项目现在是私有的，要先登录有权限的 GitHub 账号，或者请有权限的人把压缩包发给你。
-2. **双击安装。** Windows 双击 `Install-Windows`，苹果电脑双击 `Install-Mac`；Linux 右键 `Install-Linux`，选“作为程序运行”。第一次要几分钟，装好后桌宠会出现在屏幕右下角。
+1. **下载** [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip)，把整个压缩包解压出来（右键，全部解压缩）。
+2. **双击安装。** 在解压出来的文件夹里，Windows 双击 `Install-Windows`，苹果电脑双击 `Install-Mac`；Linux 右键 `Install-Linux`，选“作为程序运行”。第一次要几分钟，装好后桌宠会出现在屏幕右下角。
 3. **跟着它走。** 先给它起个名字，再登录 Moodle、连接 Ed、确认你的课、同步一次。
 
 <img src="docs/screenshots/desk-setup.png" alt="第一次打开的引导：上面给它起名字，下面是登录 Moodle、连接 Ed、确认你的课、第一次同步四步">
 
-> Windows 弹出“已保护你的电脑”时，点“更多信息”，再点“仍要运行”。苹果电脑不让打开时，到“系统设置 → 隐私与安全性”最下面点“仍要打开”。目前只有 Windows 上有人日常在用。苹果电脑和 Linux 上的安装、使用和更新由自动检查走过一遍，遇到问题请告诉我们。
+> Windows 弹出“已保护你的电脑”时，点“更多信息”，再点“仍要运行”。苹果电脑不让打开时，到“系统设置 → 隐私与安全性”最下面点“仍要打开”；问“终端”能不能访问“下载”文件夹时，选允许。目前只有 Windows 上有人日常在用。苹果电脑和 Linux 上的安装、使用和更新由自动检查走过一遍，遇到问题请告诉我们。
 
 登录 Moodle 时会打开一个单独的窗口，在里面像平时一样登录 Monash（Okta 和 MFA）。你的密码不会被看到，也不会被保存。“保持登录”（Keep me signed in）已经替你勾好，公用的电脑上请取消。登录这一次，OnTrack 和考勤也能用；学校还记得这次登录的时候，窝伴会自己登回去。
 
@@ -72,7 +72,7 @@
 
 ### 设置
 
-点卡片上的**设置**，可以改它的名字和形象、改语言和校区时间、换要跟踪的课、调整自动同步和文件大小上限，也可以让它开机时自动出现。
+点卡片上的**设置**，可以改它的名字和形象、改语言和校区时间、换要跟踪的课、调整自动同步和文件大小上限。建议把那里的**开机时出现**打开，不用每次自己去点它，提醒也不会漏。
 
 ### 学校邮箱、OnTrack 和考勤
 
@@ -86,7 +86,7 @@
 
 <img src="docs/screenshots/desk-ontrack.png" alt="OnTrack 页：要处理的任务在最前面，下面每门课一个文件夹">
 
-连接邮箱时，Google 会说“尚未验证此应用”。因为窝伴没有做 Google 的收费审核。应用名应该是**窝伴 Woban**，写的是别的名字就不要继续。你的邮件直接从 Google 读，不存到电脑上。愿意继续就点**高级**（Advanced），再点最下面的**转至 窝伴 Woban（不安全）**。在 AI 软件里也接了窝伴的话，那边也能读到这里连接的内容。不想用了，点**管理**，再点**断开连接**，这台电脑上的登录和内容就会删掉。
+连接邮箱时，Google 会说“尚未验证此应用”。因为窝伴还没有经过 Google 的审核。应用名应该是**窝伴 Woban**，写的是别的名字就不要继续。审核通过以前，Google 一共只让 100 个人连接邮箱；轮不到的话，别的功能照样能用。你的邮件直接从 Google 读，不存到电脑上。愿意继续就点**高级**（Advanced），再点最下面的**转至 窝伴 Woban（不安全）**。在 AI 软件里也接了窝伴的话，那边也能读到这里连接的内容。不想用了，点**管理**，再点**断开连接**，这台电脑上的登录和内容就会删掉。
 
 ## 接进 AI
 
@@ -118,7 +118,8 @@
 | Moodle 登录过期 | 点桌宠，再点**登录 Moodle** |
 | 又要过 Okta Verify | 学校的登录过几个小时就会结束，比如隔了一晚上。在窝伴的登录窗口里登录一次，Moodle、OnTrack 和考勤就都能用，那里的“保持登录”不要取消。平时的浏览器里要另外登录，所以让学校网页开在**窝伴的窗口**里（在**设置**里选） |
 | Ed 令牌失效，或想换一个 | **设置**里点**换令牌** |
-| 桌宠不见了 | 双击桌面上的“窝伴” |
+| 桌宠不见了 | 双击桌面上的“窝伴”。在**设置**里打开**开机时出现**，以后电脑一开它就在 |
+| “智能应用控制”拦下了安装文件，没有“仍要运行”可点 | 有些新的 Windows 11 电脑会拦下从网上下载的这类文件。右键下载的 `Woban.zip`，选“属性”，勾上“解除锁定”，再重新解压一次。我们手边没有这样的电脑可以试，还是不行请告诉我们 |
 | 双击安装后说程序正在用 | 完全退出 Claude 等连着它的软件（Windows 在右下角托盘图标上右键退出），再双击一次 |
 | 搜不到某个文件 | 先同步一次。扫描版 PDF 和超过 30 MB 的文件（压缩包除外）不能搜内容；只写在 Moodle 或 Ed 网页上的文字不会存下来，要去网页上找；超过大小上限的文件不会下载，可以在**设置**里调高 |
 
@@ -128,9 +129,9 @@
 
 有新版本时桌宠会告诉你。在卡片、**设置**或者图标的菜单里点**更新**，一两分钟装好，它会自己重新打开。数据、登录、桌宠的名字和形象都会保留；万一没装成，原来的版本照常能用。想马上看有没有新的，点**设置**里的**检查更新**。
 
-新版本来自这个项目的 [Releases](https://github.com/XINXIAO-project/Monash-moodle/releases) 页，所以项目私有时，只有能访问它的电脑收得到提醒。也可以自己更新：下载新的压缩包，解压后打开里面对应你的系统的 `Install` 文件。
+新版本来自这个项目的 [Releases](https://github.com/XINXIAO-project/Monash-moodle/releases) 页。也可以自己更新：重新下载 [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip)，解压后打开里面对应你的系统的 `Install` 文件。
 
-卸载：打开文件夹里的 `Uninstall-Windows`、`Uninstall-Mac` 或 `Uninstall-Linux`，它会先问要不要连课件和登录一起删掉。
+卸载：打开下载的那个文件夹里的 `Uninstall-Windows`、`Uninstall-Mac` 或 `Uninstall-Linux`（文件夹删掉了就再下载一次），它会先问要不要连课件和登录一起删掉。安装时用的小程序 uv 会留着，别的软件可能也在用。
 
 ## 命令行
 
@@ -155,7 +156,7 @@
 直接用命令安装，需要 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和 [git](https://git-scm.com/downloads)：
 
 ```bash
-uv tool install "woban @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install "woban @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash setup
 ```
 
@@ -194,14 +195,14 @@ monash ontrack sync
 **课程里的 Google 文档：** 授权后，课程链接到的 Google Docs、Slides 和 Sheets 会一起同步下来，只读。
 
 ```bash
-uv tool install --reinstall "woban[gmail] @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install --reinstall "woban[gmail] @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash google login
 ```
 
 **录播字幕：** 把录播转成带时间戳的文字，就能搜到老师在第几分钟讲了什么。转写在本机完成，组件约 1 GB。
 
 ```bash
-uv tool install --reinstall "woban[media] @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install --reinstall "woban[media] @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash media
 ```
 

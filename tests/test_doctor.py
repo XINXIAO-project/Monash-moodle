@@ -1,5 +1,6 @@
 """monash doctor：每项独立、给出修法、不泄露凭据、一项崩了不影响别的。"""
 import json
+from pathlib import Path
 
 from woban import claude_setup, doctor, jobs
 from woban.moodlelib import MoodleAuthError
@@ -30,9 +31,9 @@ def test_ed_without_token(monkeypatch):
 def test_claude_desktop_config_states(tmp_path, monkeypatch):
     cfg = tmp_path / "claude_desktop_config.json"
     monkeypatch.setattr(claude_setup, "desktop_config_path", lambda: cfg)
-    assert doctor.check_claude_desktop()["status"] == doctor.FAIL            # 还没有配置文件
+    assert doctor.check_claude_desktop()["status"] == doctor.WARN            # 还没有配置文件：不用 Claude 的人很多，不算错
     cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8")
-    assert "没有 monash" in doctor.check_claude_desktop()["detail"]
+    assert "没接入" in doctor.check_claude_desktop()["detail"]
     cfg.write_text(json.dumps({"mcpServers": {"monash": {"command": str(tmp_path / "gone"), "args": ["mcp"]}}}),
                    encoding="utf-8")
     assert "找不到" in doctor.check_claude_desktop()["detail"]              # 重装后路径变了
@@ -42,6 +43,27 @@ def test_claude_desktop_config_states(tmp_path, monkeypatch):
     assert doctor.check_claude_desktop()["status"] == doctor.OK
     monkeypatch.setattr(claude_setup, "desktop_config_path", lambda: None)
     assert doctor.check_claude_desktop()["status"] == doctor.WARN            # 没装 Desktop 不算错
+
+
+def test_the_report_names_nobody(monkeypatch):
+    """报告会被贴到公开的 Issues 里：学生的名字和电脑的用户名都不能在里面。"""
+    monkeypatch.setattr(jobs, "have_ed_token", lambda: True)
+    monkeypatch.setattr(doctor.edlib, "EdClient", lambda: type("Ed", (), {"me": lambda self: {"user": {"name": "Sample Student", "email": "s@example.edu"}}})())
+    files = Path.home() / "Woban" / "files"
+    monkeypatch.setattr(doctor, "CHECKS", [doctor.check_ed, lambda: doctor._check("设置", doctor.OK, f"课件在 {files} " + json.dumps({"files_dir": str(files)}))])
+    said = doctor.render(doctor.run())
+    assert "Ed 令牌：有效" in said and "Sample" not in said and "example.edu" not in said
+    assert str(Path.home()) not in said and json.dumps(str(Path.home()))[1:-1] not in said and said.count("~") == 2
+
+
+def test_the_pet_counts_as_staying_signed_in(monkeypatch):
+    from woban import keepalive_service as K, pet
+    monkeypatch.setattr(K, "supported", lambda: True)
+    monkeypatch.setattr(K, "status", lambda: {"installed": False})
+    monkeypatch.setattr(doctor, "is_default_profile", lambda: True)
+    for on, status in ((True, doctor.OK), (False, doctor.WARN)):
+        monkeypatch.setattr(pet, "running", lambda on=on: on)
+        assert doctor.check_keepalive()["status"] == status
 
 
 def test_mcp_log_surfaces_recent_errors_scrubbed(tmp_path, monkeypatch):

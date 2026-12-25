@@ -4,7 +4,7 @@ Thanks for helping. Bug reports from other Monash students are the most useful t
 
 ## Reporting a bug
 
-Use the bug report form. Run `monash doctor` (or `monash doctor --deep` if something looks wrong in the results) and paste the output. It leaves out cookies, tokens and calendar links. Please don't paste unit materials, other students' posts or your grades.
+Use the bug report form, in English or Chinese. Make a detailed report in the window (**Settings → Check for problems → Check → Make a detailed report**) or with `monash doctor`, and paste it. If a result is wrong or missing, `monash doctor --deep` compares it with a second source. The report leaves out cookies, tokens, calendar links and your name. Please don't paste unit materials, other students' posts or your grades.
 
 ## Setting up
 

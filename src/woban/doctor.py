@@ -2,7 +2,7 @@
 
 --deep 再拿第二个来源核对一遍工具给出的结果，见 doctor_deep.py。
 
-输出会被发给帮忙的人看，所以绝不打印令牌、cookie、日历链接、邮箱；
+输出会被发给帮忙的人看，也会贴到公开的地方，所以绝不打印令牌、cookie、日历链接、邮箱、名字；
 路径、版本、课号、报错摘要可以打。每项检查互相独立，一项出错不影响别的。
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import urllib.error
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import __version__, claude_setup, edlib, jobs
 from .moodlelib import MoodleAuthError, MoodleClient, MoodleError, db_connect
@@ -47,6 +48,12 @@ def scrub(text: str) -> str:
     out = COOKIE_HEADER.sub(r"\1…", out)
     out = GOOGLE_TOKEN.sub("…", out)
     return SECRET.sub(r"\1…", out)
+
+
+def without_home(text: str) -> str:
+    """个人文件夹换成 ~：里面有电脑的用户名，常常就是真名。"""
+    home = str(Path.home())
+    return text.replace(home, "~").replace(home.replace("\\", "\\\\"), "~")
 
 
 # ---------------------------------------------------------------- 各项检查
@@ -105,6 +112,9 @@ def check_keepalive() -> dict | None:
         return None
     st = K.status()
     if not st["installed"]:
+        from . import pet
+        if pet.running():
+            return _check("后台续期", OK, "没开。桌宠开着，由它保持登录")
         return _check("后台续期", WARN, "没开：AI 软件关着超过 4 小时 Moodle 会过期", "monash keepalive install")
     age = K.minutes_since(st["last_run"])
     if age is None:
@@ -123,12 +133,12 @@ def check_ed() -> dict:
             return _check("Ed 令牌", OK, "不用 Ed（要用的话运行 monash login ed）")
         return _check("Ed 令牌", FAIL, "还没设置（课不用 Ed 的话：monash config use_ed false）", "monash login ed")
     try:
-        user = edlib.EdClient().me().get("user", {})
+        edlib.EdClient().me()
     except edlib.EdAuthError:
         return _check("Ed 令牌", FAIL, "令牌失效了（在 Ed 设置页被删了？）", "monash login ed，粘贴一个新令牌")
     except (urllib.error.URLError, OSError) as e:
         return _check("Ed 令牌", WARN, f"连不上 Ed：{scrub(str(e))}", "检查网络，过一会儿再试")
-    return _check("Ed 令牌", OK, f"有效（{user.get('name') or '已登录'}）")
+    return _check("Ed 令牌", OK, "有效")                     # 不写是谁的：这份结果会被贴到公开的地方求助
 
 
 def check_courses() -> dict:
@@ -174,13 +184,13 @@ def check_claude_desktop() -> dict:
     if path is None:
         return _check("Claude Desktop", WARN, "没装，或者从没打开过", "只用 Claude Code / 其他客户端的话可以忽略")
     if not path.exists():
-        return _check("Claude Desktop", FAIL, "还没接入 monash", "monash setup claude")
+        return _check("Claude Desktop", WARN, "还没接入 monash", "要在 Claude 里用的话：monash setup claude")
     try:
         entry = json.loads(path.read_text(encoding="utf-8") or "{}").get("mcpServers", {}).get(claude_setup.SERVER_NAME)
     except ValueError:
         return _check("Claude Desktop", FAIL, f"配置文件不是合法的 JSON：{path}", "monash setup claude（会先备份）")
     if not entry:
-        return _check("Claude Desktop", FAIL, "配置里没有 monash", "完全退出 Claude 后运行 monash setup claude")
+        return _check("Claude Desktop", WARN, "还没接入 monash", "要在 Claude 里用的话：完全退出 Claude 后运行 monash setup claude")
     cmd = entry.get("command", "")
     if not (shutil.which(cmd) or (cmd and _exists(cmd))):
         return _check("Claude Desktop", FAIL, f"配置里的程序找不到：{cmd}",
@@ -189,7 +199,6 @@ def check_claude_desktop() -> dict:
 
 
 def _exists(path: str) -> bool:
-    from pathlib import Path
     return Path(path).exists()
 
 
@@ -198,8 +207,7 @@ def check_claude_code() -> dict:
     if not claude:
         return _check("Claude Code", OK, "没装（不影响 Claude Desktop）")
     try:
-        r = subprocess.run([claude, "mcp", "get", claude_setup.SERVER_NAME], capture_output=True, text=True,
-                           timeout=20)
+        r = subprocess.run([claude, "mcp", "get", claude_setup.SERVER_NAME], capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return _check("Claude Code", WARN, "查不了（claude 命令没响应）")
     if r.returncode != 0:
@@ -347,5 +355,5 @@ def render(report: dict) -> str:
     out.append("都没问题。" if not bad and all(r["status"] == OK for r in report["checks"])
                else f"{len(bad)} 项有问题（✗），先按 → 后面的做。" if bad else "没有大问题，! 的几项可以看一下。")
     out.append("需要别人帮忙时，把上面整段发过去就行（不包含密码、令牌之类的东西）。")
-    return "\n".join(out)
+    return without_home("\n".join(out))
 

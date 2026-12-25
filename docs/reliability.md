@@ -18,6 +18,23 @@ It does not re-fetch successful services, or mark unrelated files removed.
 It cannot be combined with course selection, dry-run or Google refresh.
 A normal sync still discovers new material and retries missing material.
 
+### How much a sync asks for
+
+Reading every activity of four units takes several hundred requests, too many for every hour
+([ADR 0014](adr/0014-a-light-hourly-sync.md)). So:
+
+- `monash sync` and **Sync now** in the window ask about every activity.
+- The hourly sync does that when the last time was 3 hours ago or more (`syncer.WHOLE_HOURS`). In between it
+  reads the course outline, which is one request per unit, and then only asks about activities that are new,
+  that failed last time, whose file is no longer on the computer, or that brought a new file in the last
+  14 days. A file that a teacher replaces in an older activity therefore arrives up to 3 hours later.
+- A change of the settings that decide what is downloaded makes the next sync a complete one.
+- Requests are at least 0.4 seconds apart. An address of a file contains its revision, so a file that has not
+  changed is recognised without opening it.
+
+A file in which no text can be found, such as a scan, is kept and counted, but it does not make a sync
+partial. It is tried again after a week, or when it changes.
+
 Changes are local observations, not a complete upstream audit trail. The first
 observation establishes a baseline. Later observations detect new or changed
 Moodle/Ed files, assignment instructions, deadline times and teacher replies.

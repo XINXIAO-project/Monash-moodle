@@ -2,9 +2,9 @@
 
     monash pet                启动（关掉终端也留在桌面上）
     monash pet stop           退出
-    monash pet install        开机自动出现；uninstall 取消
+    monash pet install        开机自动出现（见 startup.py）；uninstall 取消
 
-窗口用 Python 自带的 tkinter，不多装东西：透明无边框、置顶、可以拖、右键菜单、开机自启。
+窗口用 Python 自带的 tkinter，不多装东西：透明无边框、置顶、可以拖、右键菜单。
 形象和动作都是用代码画的（见 pet_looks.py、pet_moves.py），没有用别人的图。
 
 数据就是 monash todo 那一份，只读。取数据在另一个线程里，网慢时桌宠不会卡住。
@@ -24,16 +24,15 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
-from pathlib import Path
 from typing import Any
 
-from . import __version__, desk_services, pet_alerts, pet_art, theme, update_check
+from . import __version__, desk_services, errors, pet_alerts, pet_art, theme, update_check
 from . import units as unit_names
 from .browser_login import okta_since
 from .desk import BUSY, NO_BROWSER, OFFLINE, Desk, app_windows, close_window, guess_zone, known, local, marks, never_synced, pet_name, read_ed, signed_in_since
 from .desk_pages import ED_HOME, NAMES, RESULTS
-from .keepalive_service import NO_WINDOW, _platform, system_lang, windowless
-from .paths import DATA_DIR, HOME, is_default_profile, load_settings
+from .keepalive_service import NO_WINDOW, _platform, system_lang
+from .paths import DATA_DIR, HOME, load_settings
 from .pet_looks import DEFAULT, LOOKS, Pose
 from .pet_moves import MOVES, PACKS, of
 from .units import Unit
@@ -44,13 +43,10 @@ SAVING = threading.Lock()
 LOCK_FILE = DATA_DIR / "pet.lock"
 STOP_FILE = DATA_DIR / "pet.stop"
 SHOW_FILE = DATA_DIR / "pet.show"
-LABEL = "io.github.xinxiao-project.woban.pet"
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NAME = "Woban pet"
 REFRESH_MINUTES = 30
 SURE_SECONDS = 180               # 催交草稿以前，数据比这旧就先重新查一次，免得刚交完还在催
 MARKS_MINUTES = 5                 # 卡片上的分数放多久，之后点开会重新读
-RETRY_MINUTES = 5
+RETRY_SECONDS = (20, 40, 80, 160, 300)       # 没查到的话隔多久再查：刚开机、刚醒来时网络常常要过一会儿才通
 SIZES = (2, 3, 4, 5)
 EVERY = (50, 110)                 # 没事的时候隔多少秒做一个动作
 KEEP_IMAGES = 80                  # 放大好的画面最多留几张
@@ -173,7 +169,7 @@ def running() -> bool:
         return True
 
 
-# ---------------------------------------------------------------- 启动、停止、开机自启
+# ---------------------------------------------------------------- 启动、停止（开机启动见 startup.py）
 
 def command() -> list[str]:
     return [sys.executable, "-m", "woban.pet"]
@@ -221,7 +217,7 @@ def show(path: str = "/todo") -> None:
 
 
 def stop(wait: float = 5) -> bool:
-    """请它自己退出（要先存好位置）。返回之前是不是开着。"""
+    """请它自己退出，把图标也收好。返回之前是不是开着。"""
     if not running():
         return False
     STOP_FILE.write_text("", encoding="utf-8")
@@ -229,57 +225,6 @@ def stop(wait: float = 5) -> bool:
     while running() and time.monotonic() < end:
         time.sleep(0.1)
     return True
-
-
-def _autostart_file() -> Path:
-    if _platform() == "mac":
-        return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-    return Path.home() / ".config" / "autostart" / "monash-pet.desktop"
-
-
-def autostart() -> bool:
-    if _platform() != "windows":
-        return _autostart_file().exists()
-    winreg = _winreg()
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            winreg.QueryValueEx(key, RUN_NAME)
-        return True
-    except OSError:
-        return False
-
-
-def can_autostart() -> bool:
-    return is_default_profile() and not os.environ.get("WOBAN_HOME")
-
-
-def set_autostart(on: bool) -> None:
-    if on and not can_autostart():
-        raise ValueError("用命名 profile 或设了 WOBAN_HOME 时不能开机自启（开机时读不到这些设置）")
-    if _platform() == "windows":
-        winreg = _winreg()
-        if on:
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(windowless(command(), wait=False)))
-            return
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-                winreg.DeleteValue(key, RUN_NAME)
-        except FileNotFoundError:
-            pass
-        return
-    path = _autostart_file()
-    if not on:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if _platform() == "mac":
-        import plistlib
-        path.write_bytes(plistlib.dumps({"Label": LABEL, "ProgramArguments": command(), "RunAtLoad": True}))
-    else:
-        import shlex
-        path.write_text("[Desktop Entry]\nType=Application\nName=Woban pet\n"
-                        f"Exec={shlex.join(command())}\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 窗口
@@ -290,6 +235,8 @@ def fetch() -> dict:
     data = mcp_server.study_todo()
     if pet_alerts.signed_out(data) and _renew():
         data = mcp_server.study_todo()
+    if not data.get("due_known", True):           # 查到一半断了网。照用的话会说成“没有要交的”，当作没查到，过一会儿再查
+        raise ConnectionError("due dates")
     return desk_services.add(data)
 
 
@@ -354,16 +301,18 @@ class Pet:
 
     def __init__(self, fetcher=fetch, lang: str | None = None, dark: bool | None = None):
         import tkinter as tk
-        self.tk, self.fetcher = tk, fetcher
+        from . import startup
+        self.tk, self.fetcher, self.startup = tk, fetcher, startup
         self.state = load_state()
         self.inbox: queue.Queue = queue.Queue()
         self.desk = Desk(self.state, lambda: save_state(self.state), lang=lang or system_lang(), fetch=fetcher, on_data=self.inbox.put,
-                         autostart=(lambda: autostart() if can_autostart() else None, set_autostart))
+                         autostart=(startup.is_on, startup.turn))
         self.speak()
         self.new = never_synced()                   # 第一次用：先带着走一遍引导，不提醒别的
         self.data: dict | None = None
         self.checked: float | None = None
         self.failed = self.busy = self.hidden = self.again = False
+        self.tries = 0                              # 连着几次没查到
         self.step = 0
         self.happy_until = self.walk_until = 0.0
         self.look = self.state["look"]
@@ -429,8 +378,9 @@ class Pet:
         self.label.bind("<Button-3>", self.menu)
         self.label.bind("<Button-2>", self.menu)                       # macOS 的右键
         self.label.bind("<Control-Button-1>", self.menu)
-        root.report_callback_exception = lambda kind, *_: None      # 后台没有终端；一次出错不该让它消失
+        root.report_callback_exception = errors.note                # 一次出错不该让它消失
         self.resize()
+        self.room = self.area()
         self.place()
         self.show(root, self.state["top"])
         if self.outline:
@@ -611,6 +561,9 @@ class Pet:
         if self.step % 10 == 0:
             self.news = update_check.info()
         if self.step % 4 == 0:
+            if self.room != (room := self.area()) and not self.drag:   # 接上、拔掉了显示器，或者刚开机时屏幕还没都亮：回到用户放的地方
+                self.room = room
+                self.place()
             self.hide(self.away() or presenting())
             if self.tray:
                 self.tray.update(self.name or NAMES[self.lang], self.tray_items())
@@ -759,8 +712,10 @@ class Pet:
             self.desk.update(got)
             self.failed = self.desk.failed
             if self.failed:
-                self.later("refresh", RETRY_MINUTES * 60_000, self.refresh)
+                self.later("refresh", RETRY_SECONDS[min(self.tries, len(RETRY_SECONDS) - 1)] * 1000, self.refresh)
+                self.tries += 1
             else:
+                self.tries = 0
                 self.data, self.checked = got, self.desk.checked
                 if self.desk.auto_sync():
                     self.sync_quiet = True
@@ -1219,10 +1174,9 @@ class Pet:
         m.add_command(label=t["refresh"], command=self.refresh)
         m.add_command(label=t["sync"], command=self.sync)
         m.add_separator()
-        self.vars = [tk.BooleanVar(self.root, value=v) for v in (time.time() < s["mute_until"], s["top"], autostart())]
-        for name, var, fn in zip(("mute", "top", "login_start"), self.vars, (self.toggle_mute, self.toggle_top, self.toggle_autostart)):
-            can = name != "login_start" or can_autostart()
-            m.add_checkbutton(label=t[name], variable=var, command=fn, state="normal" if can else "disabled")
+        self.vars = [tk.BooleanVar(self.root, value=v) for v in (time.time() < s["mute_until"], s["top"], self.startup.is_on())]
+        for name, var, fn in zip(("mute", "top", "login_start"), self.vars, (self.toggle_mute, self.toggle_top, self.toggle_startup)):
+            m.add_checkbutton(label=t[name], variable=var, command=fn)
         sizes = tk.Menu(m, tearoff=0)
         self.size_var = tk.IntVar(self.root, value=s["size"])
         for n, label in zip(SIZES, t["sizes"]):
@@ -1250,8 +1204,9 @@ class Pet:
         self.state["mute_until"] = 0 if time.time() < self.state["mute_until"] else midnight.timestamp()
         save_state(self.state)
 
-    def toggle_autostart(self):
-        set_autostart(not autostart())
+    def toggle_startup(self):
+        if (said := self.startup.turn(not self.startup.is_on())):
+            self.go(f"/settings?said={said}")                         # 没成：设置页上说为什么
 
     def set_size(self):
         feet, right = self.y + self.h, self.x + self.w
@@ -1261,8 +1216,7 @@ class Pet:
         self.remember()
 
     def quit(self):
-        self.remember()
-        self.desk.close()
+        self.desk.close()                                             # 位置在拖完时就存好了。这时屏幕可能少了一块，不能照现在的存
         if self.tray:
             self.tray.close()
         STOP_FILE.unlink(missing_ok=True)
@@ -1278,6 +1232,7 @@ class Pet:
             self.later("updated", 1500, partial(self.tell, "updated", v=__version__))
 
     def run(self):
+        self.startup.refresh()
         self.open_tray()
         self.note_version()
         self.refresh()
@@ -1295,6 +1250,12 @@ def main(argv: list[str] | None = None) -> int:
     """后台进程的入口：python -m woban.pet；加 show 表示是点图标来的，顺便打开窗口（后面可以写哪一页）"""
     if problem():
         return 1
+    errors.catch()
+    if sys.flags.isolated:                        # 从图标或者开机启动来的（见 shortcut.command），子进程也一样不受影响
+        for name in ("PYTHONHOME", "PYTHONPATH"):
+            os.environ.pop(name, None)
+    HOME.mkdir(parents=True, exist_ok=True)
+    os.chdir(HOME)
     argv = sys.argv[1:] if argv is None else argv
     show(*argv[1:2]) if argv[:1] == ["show"] else SHOW_FILE.unlink(missing_ok=True)
     from .local_state import file_lock
@@ -1305,6 +1266,10 @@ def main(argv: list[str] | None = None) -> int:
             pet.run()
     except TimeoutError:
         return 0                                  # 已经有一只了
+    except Exception:  # noqa: BLE001
+        errors.note(*sys.exc_info())
+        errors.tell(load_state()["lang"] or system_lang())
+        return 1
     if pet.reopen is not None:                    # 等锁放开了再开，不然新的那只以为已经有一只了
         launch(*pet.reopen)
     return 0

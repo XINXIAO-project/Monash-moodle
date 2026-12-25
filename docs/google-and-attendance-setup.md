@@ -45,7 +45,7 @@
 先装上可选的组件（`gmail` 和 `attendance` 两个，只要一个就只写一个）：
 
 ```sh
-uv tool install --reinstall "woban[gmail,attendance] @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install --reinstall "woban[gmail,attendance] @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 ```
 
 然后授权（会打开系统浏览器）：
@@ -55,7 +55,7 @@ monash gmail login
 ```
 
 - 浏览器里选**学校邮箱**，走 Monash 的 Okta 登录和 MFA。
-- 授权页上会显示“Google 尚未验证此应用”。这是因为个人项目过不了 Google 那套收费的安全审核。包里自带的应用叫“窝伴 Woban”，页面上写的是别的名字就不要继续。愿意继续就点“高级”，再点最下面的“转至 窝伴 Woban（不安全）”；不想用它，就按第一节建自己的。
+- 授权页上会显示“Google 尚未验证此应用”。这是因为窝伴还没有经过 Google 的审核。包里自带的应用叫“窝伴 Woban”，页面上写的是别的名字就不要继续。愿意继续就点“高级”，再点最下面的“转至 窝伴 Woban（不安全）”；不想用它，就按第一节建自己的。
 - 用的是第一步自己建的应用的话，改成 `monash gmail login --client 你下载的JSON文件`。macOS 上可以先输入 `monash gmail login --client ` 和一个空格，再把文件从访达拖进终端。
 - 想让程序核对你选的是不是学校邮箱，可以在命令前面加 `WOBAN_GMAIL_ACCOUNT=你的学校邮箱 `（Windows PowerShell 里先运行 `$env:WOBAN_GMAIL_ACCOUNT="你的学校邮箱"`），选错账号会拒绝保存。
 - 如果看到 “Monash University has not granted access”，说明学校管理员拦截了第三方应用，这条路走不通。

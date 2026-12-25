@@ -10,7 +10,6 @@ Moodle 和 Ed 仍然只读：按钮能改的只有这台电脑上的东西（设
 from __future__ import annotations
 
 import ctypes
-import json
 import os
 import re
 import secrets
@@ -29,7 +28,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import __version__, desk_services, pet_alerts, pet_art, site_window, theme
+from . import __version__, desk_services, errors, pet_alerts, pet_art, site_window, theme
 from . import units as unit_names
 from .desk_pages import NAME_MAX, NAMES
 from .desk_service_pages import Pages
@@ -40,6 +39,7 @@ from .pet_moves import MOVES, PACKS
 
 SYNC_LOG = DATA_DIR / "desk-sync.log"
 AUTO_SYNC_MINUTES = 55            # 每小时一次。桌宠半小时看一次到没到点，少算 5 分钟，不然会拖到一个半小时
+BELOW_NORMAL = 0x4000             # Windows 的 BELOW_NORMAL_PRIORITY_CLASS，见 Task.start
 MAIL_FRESH = 60                  # 打开邮箱页就去 Gmail 读一次；刚读过这么多秒的不重复读
 ASK_SECONDS = 15                 # 打开卡片或待办时重新问一次读没读、交没交，最多这么久一次
 PAGES_KEPT = 50                  # 记着最近打开的多少页待办列了什么（见 Desk.list_page）
@@ -79,14 +79,14 @@ def sign_in() -> int:
         return OFFLINE
 
 
-def sync() -> int:
-    """同步一遍，进度写进 SYNC_LOG，网页照着它显示。"""
+def sync(how: str = "") -> int:
+    """同步一遍，进度写进 SYNC_LOG，网页照着它显示。how 是 quick 就只看有必要看的活动（见 jobs.sync_moodle）。"""
     from . import jobs
     if jobs.syncing():
         return BUSY
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with SYNC_LOG.open("w", encoding="utf-8", buffering=1) as f:
-        status = jobs.sync_all(lambda *words: print(*words, file=f))
+        status = jobs.sync_all(lambda *words: print(*words, file=f), quick=how == "quick")
     return PARTIAL if status.get("sync_state") == "partial" else 0
 
 
@@ -116,14 +116,18 @@ class Task:
             self.proc, self.code = None, code
             return False
 
-    def start(self, *args: str) -> bool:
-        """args 跟在名字后面传给子进程。已经在做就不再开，返回 False。"""
+    def start(self, *args: str, gently: bool = False) -> bool:
+        """args 跟在名字后面传给子进程。已经在做就不再开，返回 False。
+
+        gently：到点了自己做的，不是用户点的，让着别的程序，刚开机、上着课的时候电脑不会因为它变慢。
+        """
         if self.running():
             return False
         with self.lock:
             self.started, self.code = time.time(), None
-            self.proc = subprocess.Popen([sys.executable, "-m", "woban.desk", self.name, *args], stdin=subprocess.DEVNULL,
-                                         stdout=self.out, stderr=subprocess.DEVNULL)
+            nice: dict[str, Any] = {"creationflags": BELOW_NORMAL} if gently and os.name == "nt" else {}
+            self.proc = subprocess.Popen([*(["nice"] if gently and os.name != "nt" else []), sys.executable, "-m", "woban.desk", self.name, *args],
+                                         stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.DEVNULL, **nice)
         return True
 
     def stop(self) -> None:
@@ -145,8 +149,8 @@ class Reader(Task):
     def running(self) -> bool:
         return self.reading.is_alive() or super().running()
 
-    def start(self, *args: str) -> bool:
-        if not super().start(*args):
+    def start(self, *args: str, gently: bool = False) -> bool:
+        if not super().start(*args, gently=gently):
             return False
         proc = self.proc
         assert proc is not None and proc.stdout is not None
@@ -399,19 +403,12 @@ def save_units(keys: list[str]) -> None:
 
 def ai_apps() -> list[dict]:
     from . import claude_setup, clients
-    name = claude_setup.SERVER_NAME
-
-    def has(path: Path) -> bool:
-        try:
-            return name in (json.loads(path.read_text(encoding="utf-8-sig")).get("mcpServers") or {})
-        except (OSError, ValueError, AttributeError):
-            return False
     out = []
     desktop = claude_setup.desktop_config_path()
     if desktop is not None:
-        out.append({"key": "claude", "name": "Claude", "on": has(desktop)})
+        out.append({"key": "claude", "name": "Claude", "on": claude_setup.connected(desktop)})
     if shutil.which("claude"):
-        out.append({"key": "claude-code", "name": "Claude Code", "on": has(Path.home() / ".claude.json")})
+        out.append({"key": "claude-code", "name": "Claude Code", "on": claude_setup.connected(Path.home() / ".claude.json")})
     return out + [{"key": c.key, "name": c.name, "on": clients.is_connected(c.key)} for c in clients.CLIENTS.values() if clients.detected(c)]
 
 
@@ -540,11 +537,11 @@ def local(path: str, default: str = "/todo") -> str:
 # ---------------------------------------------------------------- 网址和按钮
 
 class Desk:
-    """state 是桌宠记住的东西（pet.json 那份），改完调 save。autostart 是读、写开机启动的一对函数，读出 None 表示不能设。"""
+    """state 是桌宠记住的东西（pet.json 那份），改完调 save。autostart 是读、改开机启动的一对函数（见 startup.py）。"""
 
     def __init__(self, state: dict | None = None, save: Callable[[], None] = lambda: None, *, lang: str = "en",
                  fetch: Callable[[], dict] | None = None, on_data: Callable[[dict | Exception], None] = lambda got: None,
-                 autostart: tuple[Callable[[], bool | None], Callable[[bool], None]] = (lambda: None, lambda on: None)):
+                 autostart: tuple[Callable[[], bool], Callable[[bool], str]] = (lambda: False, lambda on: "")):
         self.state, self.save = {} if state is None else state, save
         self.system_lang, self.fetch, self.on_data, self.autostart = lang, fetch, on_data, autostart
         self.data: dict | None = None
@@ -729,7 +726,7 @@ class Desk:
             return False
         if min(jobs.hours_since_start() * 3600, time.time() - self.syncing.started) < AUTO_SYNC_MINUTES * 60:
             return False
-        return self.syncing.start()
+        return self.syncing.start("quick", gently=True)
 
     def pages(self, said: str = "", names: list[str] | None = None) -> Pages:
         mood = pet_alerts.mood(self.data, time.time())
@@ -882,7 +879,7 @@ class Desk:
     def help(self, p: Pages, args: dict) -> Reply:
         from . import edlib, jobs
         from .browser_login import find_browser
-        from .moodlelib import MoodleAuthError, MoodleClient
+        from .moodlelib import COOKIE_FILE, MoodleAuthError, MoodleClient
         from .todo import NETWORK_ERRORS
         t = p.t
         gb = shutil.disk_usage(HOME if HOME.exists() else Path.home()).free / 1e9
@@ -892,7 +889,7 @@ class Desk:
         try:
             MoodleClient().time_remaining()
         except MoodleAuthError:
-            row.update(ok=False, text=t("out"), fix=p.button("sign-in", t("sign_in"), back="/settings"))
+            row.update(ok=False, text=t("out" if COOKIE_FILE.exists() else "s_moodle_no"), fix=p.button("sign-in", t("sign_in"), back="/settings"))
         except NETWORK_ERRORS:
             row.update(ok=False, text=t("h_net"))
         rows.append(row)
@@ -920,7 +917,8 @@ class Desk:
 
     def report(self, p: Pages, args: dict) -> Reply:
         from . import doctor
-        return Reply(200, p.report(doctor.render(doctor.run())))
+        wrong = errors.recent()
+        return Reply(200, p.report(doctor.render(doctor.run()) + (f"\n\n最近出的错：\n\n{wrong}" if wrong else "")))
 
     # ---- POST：library.py 已经查过来源、cookie 和口令
 
@@ -1018,9 +1016,8 @@ class Desk:
     def do_set(self, form: dict) -> Reply:
         key, value = form.get("key", ""), form.get("value", "")
         if key == "autostart":
-            if self.autostart[0]() is not None:
-                self.autostart[1](value == "1")
-        elif key == "auto_sync":
+            return self.back(form, self.autostart[1](value == "1"))
+        if key == "auto_sync":
             self.state["auto_sync"] = value == "1"
         elif key == "name":
             self.state["name"] = pet_name(value)
@@ -1260,6 +1257,7 @@ class Desk:
 
 
 def main(argv: list[str] | None = None) -> int:
+    errors.catch()
     argv = sys.argv[1:] if argv is None else argv
     todo: dict[str, Callable[..., int]] = {"login": sign_in, "sync": sync, "update": update, "connect": desk_services.connect, "refresh": desk_services.refresh,
                                            "codes": desk_services.codes, "check-in": desk_services.check_in}

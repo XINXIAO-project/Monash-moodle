@@ -42,6 +42,6 @@ def pages(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_real_autostart(monkeypatch, tmp_path):
     """测试不能动这台电脑真正的开机启动项。"""
-    from woban import pet
-    monkeypatch.setattr(pet, "RUN_KEY", r"Software\woban-test")
-    monkeypatch.setattr(pet, "_autostart_file", lambda: tmp_path / "autostart" / "pet.plist")
+    from woban import startup
+    monkeypatch.setattr(startup, "SWITCHES", r"Software\woban-test")
+    monkeypatch.setattr(startup, "_folder", lambda: tmp_path / "startup")

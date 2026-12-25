@@ -43,4 +43,8 @@ stretches of computing, too much for something that sits on the desktop.
 
 Costs: the attendance portal has no public interface, so a redesign of its pages stops check-in
 until Woban is updated. Google shows a warning that the app is not verified, and the page explains
-it before the sign-in opens.
+it before the sign-in opens. Until Google has reviewed the app, only
+[100 people](https://support.google.com/cloud/answer/7454865) can connect their mail. The review needs a
+website on a domain of our own and a video. It should not need the paid security assessment, because that is for
+[apps that can reach mail through a server](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification),
+and here mail goes from Google straight to the student's computer.

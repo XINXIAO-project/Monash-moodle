@@ -347,9 +347,9 @@ class MoodleClient:
     def resolve(self, url: str, max_hops: int = 8) -> tuple[str, str | None, Response]:
         """只在本站内跟跳转，不下载正文。
 
-        返回 (最后一个本站 URL, 第一个站外地址或 None, 最后的响应)。本站 pluginfile
-        地址里带着文件的 revision 和文件名，拿它当变更指纹；站外地址（CloudFront、
-        Google Slides…）只记下来，不带 cookie 去碰。
+        返回 (最后一个本站 URL, 第一个站外地址或 None, 最后的响应)。跳到本站的文件就停：pluginfile
+        地址里带着文件的 revision 和文件名，拿它当变更指纹，再往下是一小时就过期的 CloudFront 地址。
+        站外地址（Google Slides…）只记下来，不带 cookie 去碰。
         """
         url = self.abs(url)
         for _ in range(max_hops):
@@ -360,6 +360,8 @@ class MoodleClient:
             if urllib.parse.urlsplit(r.location).hostname != HOST:
                 return url, r.location, r
             url = r.location
+            if "/pluginfile.php/" in url:
+                return url, None, r
         raise MoodleError(f"跳转太多：{url}")
 
     def download(self, url: str, dest: Path, max_hops: int = 8, *, check=None,

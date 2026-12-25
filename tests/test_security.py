@@ -80,13 +80,21 @@ def test_urllib_never_follows_redirects_by_itself():
 
 def test_resolve_stops_at_the_first_offsite_hop(monkeypatch):
     sent = _fake_opener(monkeypatch, [
-        FakeResp(303, location="/pluginfile.php/1/mod_resource/content/3/a.pdf"),
+        FakeResp(303, location="/mod/url/view.php?id=2"),
         FakeResp(302, location="https://docs.google.com/presentation/d/x"),
     ])
     client = moodlelib.MoodleClient(jar={"MoodleSession": "real"}, persist=False)
-    local, external, _ = client.resolve("/mod/resource/view.php?id=1&redirect=1")
+    local, external, _ = client.resolve("/mod/url/view.php?id=1&redirect=1")
     assert external == "https://docs.google.com/presentation/d/x"
-    assert local.endswith("/a.pdf") and len(sent) == 2       # 站外地址只记下来，不去请求
+    assert local.endswith("id=2") and len(sent) == 2         # 站外地址只记下来，不去请求
+
+
+def test_resolve_stops_at_a_file_of_moodle(monkeypatch):
+    """再往下是一小时就过期的下载地址：记下来以后点不开，每个文件还多问一次。"""
+    sent = _fake_opener(monkeypatch, [FakeResp(303, location="/pluginfile.php/1/mod_resource/content/3/a.pdf")])
+    client = moodlelib.MoodleClient(jar={"MoodleSession": "real"}, persist=False)
+    local, external, _ = client.resolve("/mod/url/view.php?id=1&redirect=1")
+    assert local.endswith("/content/3/a.pdf") and external is None and len(sent) == 1
 
 
 def test_okta_redirect_fails_before_it_is_followed(tmp_path, monkeypatch):

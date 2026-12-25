@@ -20,8 +20,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import content_index, desk_pages, theme
+from . import content_index, desk_pages, errors, theme
 from . import units as unit_names
+from .local_server import WaitForReader
 from .moodlelib import BASE_URL
 from .paths import DATA_DIR, ED_DB, ED_FILES_DIR as ED_DIR
 from .todo import _week
@@ -323,7 +324,7 @@ def page(rows: list[dict], query: str = "", course: str = "", offset: int = 0, l
     return done("".join(body))
 
 
-class LibraryServer(ThreadingHTTPServer):
+class LibraryServer(WaitForReader, ThreadingHTTPServer):
     auth_enabled = False
     bootstrap_token = session_token = ""
     bootstrap_expires_at = 0.0
@@ -428,6 +429,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             reply = work(*args)
         except Exception as e:  # noqa: BLE001  页面出错也要给用户看得懂的一页，而不是浏览器的报错
+            errors.note(type(e), e, e.__traceback__)
             p = self.server.desk.pages()
             reply = (500, p.shell(p.t("broke"), p.head(p.t("broke"), "", f'{p.t("broke_do")} ({type(e).__name__})')), {})
         if reply is None:

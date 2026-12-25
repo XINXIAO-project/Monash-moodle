@@ -115,7 +115,7 @@ def system_lang() -> str:
             import ctypes
             return "zh" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x04 else "en"
         if _platform() == "mac":
-            r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, encoding="utf-8", errors="replace", timeout=5)
             first = re.search(r'"?([A-Za-z-]+)"?', r.stdout.split("(", 1)[-1])
             return "zh" if first and first.group(1).lower().startswith("zh") else "en"
     except (OSError, AttributeError, subprocess.SubprocessError):
@@ -165,18 +165,19 @@ def _platform() -> str:
     return "windows" if os.name == "nt" else "other"
 
 
-def windowless(cmd: list[str], wait: bool = True) -> list[str]:
+def windowless(cmd: list[str], wait: bool = True, env: dict[str, str] | None = None) -> list[str]:
     """包装成从 Windows 系统里启动也不弹黑窗口的命令（定时任务、开机启动项用）。
 
     uv 建的环境里，pythonw.exe 其实和 python.exe 一样带窗口。所以由 Python 本体那个真正不带窗口的
-    pythonw 来启动，再不带窗口地运行 cmd。wait：等它跑完并沿用退出码。
+    pythonw 来启动，再不带窗口地运行 cmd。wait：等它跑完并沿用退出码。env：另外带上的环境变量。
     """
     base = Path(getattr(sys, "_base_executable", None) or sys.executable).with_name("pythonw.exe")
     if _platform() != "windows" or not base.exists():
         return cmd
     code = (f"import subprocess, sys; sys.exit(subprocess.call({cmd!r}, creationflags={NO_WINDOW}))" if wait else
+            f"import os, subprocess; subprocess.Popen({cmd!r}, creationflags={NO_WINDOW}, env={{**os.environ, **{env!r}}})" if env else
             f"import subprocess; subprocess.Popen({cmd!r}, creationflags={NO_WINDOW})")
-    return [str(base), "-c", code]
+    return [str(base), "-I", "-c", code]
 
 
 def command() -> list[str]:

@@ -81,7 +81,9 @@ jobs:
         run: |
           v="${{ needs.check.outputs.version }}"
           uv run --no-project scripts/check_dist.py dist "$v" --write-checksums dist/SHA256SUMS.txt
-          awk -v h="## $v" '$0 == h {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          uv run --no-project scripts/release_files.py zip dist/Woban.zip          # README 里的下载链接
+          (cd dist && sha256sum Woban.zip >> SHA256SUMS.txt)
+          uv run --no-project scripts/release_files.py notes "$v" > notes.md
           # 在网页上直接发布的，Release 已经有了，只补上安装包
           if gh release view "v$v" >/dev/null 2>&1; then
             gh release upload "v$v" dist/* --clobber

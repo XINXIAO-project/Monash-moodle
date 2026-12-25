@@ -30,7 +30,7 @@ def _recover(log) -> None:
     try:
         if recover_now(log) == "valid":
             from .mcp_server import start_sync
-            start_sync()
+            start_sync(quick=True)
     except Exception as e:  # noqa: BLE001  保留后台线程，不把异常中的凭据写入状态
         log(f"无界面会话恢复失败：{type(e).__name__}")
     finally:

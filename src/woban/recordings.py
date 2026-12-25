@@ -168,7 +168,7 @@ def youtube_transcript(video_id: str) -> tuple[str, list[tuple[float, str]]]:
         cmd = [sys.executable, "-m", "yt_dlp", "--skip-download", "--write-subs", "--write-auto-subs",
                "--sub-langs", "en.*,en", "--sub-format", "json3", "--print", "title", "--no-simulate",
                "-o", f"{d}/%(id)s.%(ext)s", f"https://youtu.be/{video_id}"]
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=300)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env, timeout=300)
         subs = sorted(Path(d).glob("*.json3"), key=lambda p: ("orig" in p.name, "-" in p.stem.split(".")[-1]))
         if not subs:
             raise RuntimeError(f"YouTube 没有英文字幕：{(r.stderr or r.stdout)[-300:]}")

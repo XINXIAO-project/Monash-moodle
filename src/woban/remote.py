@@ -6,6 +6,7 @@ multi-user service. Credentials and OAuth state stay in this user's own home.
 from __future__ import annotations
 
 from . import __version__, theme
+from .local_server import WaitForReader
 from .paths import SECRETS_DIR, ensure_private_dir
 
 import base64
@@ -531,11 +532,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 
-def make_server(addr: tuple[str, int], con: sqlite3.Connection) -> ThreadingHTTPServer:
+class RemoteServer(WaitForReader, ThreadingHTTPServer):
+    pass
+
+
+def make_server(addr: tuple[str, int], con: sqlite3.Connection) -> RemoteServer:
     if addr[0] not in {"127.0.0.1", "localhost"}:
         raise ValueError("Bind remote MCP on loopback behind an HTTPS reverse proxy")
     handler = type("BoundHandler", (Handler,), {"con": con, "lock": threading.RLock()})
-    server = ThreadingHTTPServer(addr, handler)
+    server = RemoteServer(addr, handler)
     server.timeout = 1
     return server
 

@@ -16,6 +16,8 @@ Short notes on choices that shape the code, so the reason is still here later. E
 | [0010](0010-one-click-updates.md) | Updates come from GitHub releases, with one click | Accepted |
 | [0011](0011-mail-ontrack-and-attendance-in-the-window.md) | University mail, OnTrack and attendance in the window | Accepted |
 | [0012](0012-one-sign-in.md) | One university sign-in, kept as long as the university allows | Accepted |
+| [0013](0013-start-with-the-computer.md) | Starting with the computer, by the means of each system | Accepted |
+| [0014](0014-a-light-hourly-sync.md) | The hourly sync asks only about what may have changed | Accepted |
 
 All of them apply to Woban 1.0.0, the first release.
 

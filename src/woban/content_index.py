@@ -18,7 +18,9 @@ import os
 import re
 import sqlite3
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from . import moodlelib, textextract, units
 from .edlib import DB_PATH as ED_DB
@@ -32,6 +34,7 @@ ZIP_MEMBERS_MAX = 300
 ED_PREFIX = "ed:"             # Ed 的文件在 read_file 里带这个前缀
 CHUNK = 1500
 MAX_FILE = 30 * 1024 * 1024
+UNREADABLE_DAYS = 7           # 读不出文字的文件（多半是扫描件）隔这么久再试一次
 BATCH_FILES = 25              # 攒够这么多文件或这么多块就写一次库
 BATCH_CHUNKS = 2000
 CODE_RE = re.compile(r"\b([A-Z]{3}\d{4})\b")
@@ -239,7 +242,7 @@ def _delete_chunks(con: sqlite3.Connection, path: str) -> None:
         con.execute("DELETE FROM content_fts WHERE rowid BETWEEN ? AND ? AND path = ?", (span[0], span[1], path))
 
 
-def _write(con: sqlite3.Connection, docs=(), failed=(), labels=(), gone=()) -> None:
+def _write(con: sqlite3.Connection, docs=(), failed=(), labels=(), gone=(), blank=()) -> None:
     """在一个短事务里写库。旧内容的范围在事务里现查：别的进程可能刚索引过同一个文件。"""
     if not (docs or failed or labels or gone):
         return
@@ -257,6 +260,8 @@ def _write(con: sqlite3.Connection, docs=(), failed=(), labels=(), gone=()) -> N
                         (f["path"], f["source"], f["course"], f["title"], st.st_mtime, st.st_size,
                          len(chunks), now_iso(), f["url"], *span))
         con.executemany("UPDATE content_files SET stale=1, index_error=? WHERE path=?", failed)
+        con.executemany("INSERT OR REPLACE INTO content_files (path, source, course, title, mtime, size, chunks, indexed_at, url, index_error) VALUES (?,?,?,?,?,?,0,?,?,?)",
+                        [(f["path"], f["source"], f["course"], f["title"], st.st_mtime, st.st_size, now_iso(), f["url"], reason) for f, st, reason in blank])
         con.executemany("UPDATE content_files SET course=?, title=?, url=? WHERE path=?", labels)
         for path in gone:
             _delete_chunks(con, path)
@@ -288,11 +293,14 @@ def index(con: sqlite3.Connection, verbose: bool = False, only_paths: set[str] |
     ensure_schema(con)
     _backfill_rowids(con)
     known = {r[0]: tuple(r)[1:] for r in con.execute(
-        "SELECT path, mtime, size, stale, course, title, url FROM content_files")}
-    seen, stats = set(), {"indexed": 0, "unchanged": 0, "removed": 0, "chunks": 0, "failed": 0, "failures": []}
+        "SELECT path, mtime, size, stale, course, title, url, index_error, indexed_at, chunks FROM content_files")}
+    seen: set[str] = set()
+    stats: dict[str, Any] = {"indexed": 0, "unchanged": 0, "removed": 0, "chunks": 0, "failed": 0, "failures": []}
     docs: list[tuple] = []
     failed: list[tuple] = []
     labels: list[tuple] = []
+    blank: list[tuple] = []
+    again = (datetime.now(timezone.utc) - timedelta(days=UNREADABLE_DAYS)).isoformat(timespec="seconds")
     for f in candidates():
         if only_paths is not None and f["path"] not in only_paths:
             continue
@@ -310,10 +318,15 @@ def index(con: sqlite3.Connection, verbose: bool = False, only_paths: set[str] |
         old = known.get(f["path"])
         if old and old[:3] == (st.st_mtime, st.st_size, 0):
             # 标签可能变了（比如 ed 那边补了 lesson 标题），顺手更新
-            if old[3:] != (f["course"], f["title"], f["url"]):
+            if old[3:6] != (f["course"], f["title"], f["url"]):
                 labels.append((f["course"], f["title"], f["url"], f["path"]))
-            stats["unchanged"] += 1
-            continue
+            if old[6] and old[7] > again:                  # 上次就读不出文字，文件也没变：过一阵再试，不用每次都翻一遍
+                stats["failed"] += 1
+                stats["failures"].append({"path": f["path"], "reason": old[6]})
+                continue
+            if not old[6]:
+                stats["unchanged"] += 1
+                continue
         try:
             chunks = extract(p)
             if not chunks and p.suffix.lower() in {".pdf", ".docx", ".pptx"}:
@@ -323,6 +336,8 @@ def index(con: sqlite3.Connection, verbose: bool = False, only_paths: set[str] |
             reason = type(e).__name__ + ": 无法提取文字"
             stats["failures"].append({"path": f["path"], "reason": reason})
             failed.append((reason, f["path"]))
+            if not isinstance(e, OSError) and not (old and old[8]):
+                blank.append((f, st, reason))              # 记下来。被别的程序占着的、索引里还有上次内容的不记，下次就再试
             if verbose:
                 print(f"! {p}: {e}")
             continue
@@ -336,7 +351,7 @@ def index(con: sqlite3.Connection, verbose: bool = False, only_paths: set[str] |
             docs = []
     gone = (set(known) if only_paths is None else set(known) & only_paths) - seen
     stats["removed"] = len(gone)
-    _write(con, docs, failed, labels, gone)
+    _write(con, docs, failed, labels, gone, blank)
     return stats
 
 

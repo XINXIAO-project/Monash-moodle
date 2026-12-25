@@ -287,7 +287,7 @@ def _codex_cli(command: list[str]) -> bool:
     if not codex:
         return False
     subprocess.run([codex, "mcp", "remove", SERVER_NAME], capture_output=True)
-    r = subprocess.run([codex, "mcp", "add", SERVER_NAME, "--", *command], capture_output=True, text=True)
+    r = subprocess.run([codex, "mcp", "add", SERVER_NAME, "--", *command], capture_output=True, encoding="utf-8", errors="replace")
     return r.returncode == 0
 
 

@@ -67,7 +67,7 @@ class ConfigTests(unittest.TestCase):
 
 def test_update_installs_from_this_repository_never_pypi():
     git, zipped = cli.update_commands(media=False)
-    assert git[-1] == "woban @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+    assert git[-1] == "woban @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
     assert zipped[-1] == "woban @ https://github.com/XINXIAO-project/Monash-moodle/archive/refs/heads/main.zip"
     assert cli.update_commands(media=True)[0][-1].startswith("woban[media] @ git+https://")
     # 装了 Gmail 和考勤的人更新后也不能丢掉这两个可选依赖

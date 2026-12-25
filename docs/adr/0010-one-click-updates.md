@@ -6,7 +6,7 @@ Without this, updating means downloading a ZIP again or typing a command, and on
 every AI app first. Nobody would know that there is a new version.
 
 - **Only a published release counts.** The check asks GitHub for the latest release, at most every
-  6 hours, without an account. Drafts, pre-releases and tags like `v1.1.0-beta` are left out.
+  6 hours, without an account. Without a network it asks again a minute later. Drafts, pre-releases and tags like `v1.1.0-beta` are left out.
 - **The pet says it once, then waits.** One bubble or notification for each version, not at night.
   Until it is installed there is a line with an Update button on the card, in Settings and in the
   menu of its icon. Nothing is installed without that click.

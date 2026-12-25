@@ -77,7 +77,7 @@ def _pdftotext(path: Path, page_start: int | None = None, page_end: int | None =
             args += ["-f", str(page_start)]
         if page_end is not None:
             args += ["-l", str(page_end)]
-        r = subprocess.run([*args, str(path), "-"], capture_output=True, text=True,
+        r = subprocess.run([*args, str(path), "-"], capture_output=True, encoding="utf-8",
                            timeout=120, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None

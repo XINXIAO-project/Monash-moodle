@@ -1,23 +1,23 @@
-name: Feature request
-description: Something you'd like it to do
+name: Feature request / 想要的功能
+description: Something you'd like Woban to do / 希望窝伴能做的事
 labels: [enhancement]
 body:
   - type: textarea
     id: need
     attributes:
-      label: What do you want to do
-      description: What you'd ask Claude or type in the terminal, and what answer you'd want.
+      label: What do you want to do / 你想做什么
+      description: What you do today to get it, and what you would like to see instead. / 现在是怎么做的，希望变成什么样。
     validations:
       required: true
   - type: textarea
     id: where
     attributes:
-      label: Where the data is
-      description: Which Moodle or Ed page has this information today.
+      label: Where the data is / 这些信息现在在哪里
+      description: Which Moodle, Ed or other university page shows it. / 在 Moodle、Ed 或者学校的哪一页上能看到。
   - type: checkboxes
-    id: readonly
+    id: scope
     attributes:
-      label: Read-only
+      label: Out of scope / 不做的事
       options:
-        - label: This only reads from Moodle or Ed. (Submitting, posting or changing things is out of scope.)
+        - label: It does not hand in assignments, attempt quizzes or post on Ed for me. / 不替我交作业、做测验，也不替我发帖。
           required: true

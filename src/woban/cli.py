@@ -487,11 +487,11 @@ def cmd_sync(args):
         f"Ed 新帖 {e.get('new_threads', 0)}、新回复 {e.get('new_replies', 0)}" if "ed" not in st["errors"] else "",
         f"Moodle 新文件 {m.get('downloaded', 0)} 个（{m.get('bytes', 0) / 1e6:.1f} MB）"
         + (f"、下架 {m['removed']} 个" if m.get("removed") else "") if "moodle" not in st["errors"] else "",
-        f"索引了 {idx.get('indexed', 0)} 个文件" if idx else ""] if x))
+        f"索引了 {idx.get('indexed', 0)} 个文件" + (f"（另有 {idx['failed']} 个读不出文字，多半是扫描件）" if idx.get("failed") else "") if idx else ""] if x))
     _print_held_back(m)
     if st.get("sync_state") == "partial":
         print("  ! 部分同步成功；上次完整成功：" + str(st.get("last_complete_sync") or "尚无"))
-        for name in ("ed", "moodle", "index"):
+        for name in ("ed", "moodle"):
             result = st.get(name) or {}
             if result.get("failed") or result.get("errors"):
                 print(f"  ! {name}：失败 {result.get('failed') or result.get('errors')} 项，下次同步会重试")
@@ -1044,6 +1044,7 @@ def build_parser() -> argparse.ArgumentParser:
     cmd(k, "stop", cmd_pet, help="收起来")
     cmd(k, "install", cmd_pet, help="开机时自动出现")
     cmd(k, "uninstall", cmd_pet, help="取消开机自启，并收起来")
+    cmd(k, "run", cmd_pet, help="在前台运行（开机启动时苹果用的就是它）")
     cmd(sub, "update", cmd_update, help="更新到最新版")
     cmd(sub, "mcp", cmd_mcp, help="MCP 服务器（Claude 启动它，不用手动跑）")
     p = cmd(sub, "library", cmd_library, help="本机课件浏览页（只读，不联网同步）")

@@ -16,6 +16,8 @@ source folder do not show that the built package works.
   `main`, or when a test fails.
 - The built package is checked as well: what is in it (`scripts/check_dist.py`) and whether it starts
   in an empty environment (`scripts/smoke_test.py`). Every pull request does the same.
+- People download `Woban.zip`, which is attached to the release. `scripts/release_files.py` makes it
+  from the commit, with only the files that installing needs, so the installer is easy to find.
 - No secret is stored. The workflow uses the token that GitHub gives it for one run, and only its last
   job may write.
 

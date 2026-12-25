@@ -2,6 +2,7 @@
 import html
 import http.cookiejar
 import re
+import sys
 import time
 import types
 import urllib.error
@@ -627,12 +628,12 @@ def test_where_school_pages_open_is_a_setting(window):
 def test_sync_in_the_background(window, monkeypatch):
     d, _ = window
     started = []
-    monkeypatch.setattr(d.syncing, "start", lambda: started.append(1) or True)
+    monkeypatch.setattr(d.syncing, "start", lambda how, gently: started.append((how, gently)) or True)
     ago = lambda minutes: {"session": {"state": "valid"}, "sync_started_at": (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()}  # noqa: E731
     monkeypatch.setattr(jobs, "read_status", lambda: ago(31))
     assert not d.auto_sync()
     monkeypatch.setattr(jobs, "read_status", lambda: ago(60))                    # 每小时一次，从上次开始算
-    assert d.auto_sync() and started
+    assert d.auto_sync() and started == [("quick", True)]
     d.syncing.started = time.time() - 31 * 60                                    # 刚同步过但没成功，也不马上再来
     assert not d.auto_sync()
     d.syncing.started = 0
@@ -642,6 +643,16 @@ def test_sync_in_the_background(window, monkeypatch):
     d.update({"due": [], "notes": ["Moodle 会话失效"]})
     monkeypatch.setattr(desk, "signed_in_since", lambda ts: False)
     assert not d.auto_sync()
+
+
+def test_what_nobody_asked_for_makes_way_for_other_programs(monkeypatch):
+    began = []
+    monkeypatch.setattr(desk.subprocess, "Popen", lambda cmd, **how: began.append((cmd, how.get("creationflags"))))
+    for gently in (False, True):
+        assert desk.Task("sync").start(gently=gently)
+    (clicked, usual), (quiet, low) = began
+    assert clicked[0] == sys.executable and usual is None
+    assert (quiet, low) == (clicked, 0x4000) if sys.platform == "win32" else quiet == ["nice", *clicked]
 
 
 def test_progress_follows_the_log():

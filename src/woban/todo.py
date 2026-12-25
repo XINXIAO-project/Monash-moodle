@@ -215,7 +215,7 @@ def build(client: MoodleClient | None, courses: list[dict], days: int = 7) -> di
         out["due"] = []
         notes.append("Moodle 没登录（或登录已过期），也没有日历订阅链接：截止日期缺失")
     except NETWORK_ERRORS as e:
-        out["due"] = []
+        out["due"], out["due_known"] = [], False
         notes.append(f"连不上 Moodle（{e}）：截止日期缺失，稍后再试")
 
     items, news = [], []

@@ -72,7 +72,7 @@ def download(tag: str, to: Path) -> Path:
     except urllib.error.HTTPError as e:
         if e.code != 404 or not (git := update_check.find_git()):
             raise UpdateError(f"HTTP {e.code}") from None
-        _call([git, "clone", "--quiet", "--depth", "1", "--branch", tag, update_check.GIT_URL.removeprefix("git+"), str(to / "source")], **update_check.NO_PROMPT)
+        _call([git, "clone", "--quiet", "--depth", "1", "--branch", tag, update_check.OWNER_URL, str(to / "source")], **update_check.NO_PROMPT)
         return to / "source"
     with zipfile.ZipFile(to / "source.zip") as z:
         z.extractall(to / "source")

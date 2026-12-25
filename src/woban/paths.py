@@ -68,7 +68,7 @@ DEFAULTS = {
     "google_docs_format": "pdf",  # Google Docs 导出格式：pdf 或 docx
     "save_pages": False,          # Moodle 和 Ed 网页上的文字、讲义网页、链接清单要不要另存成 md。存了能搜到、能导出，但会混在课件里；只导课程资料时一定存
     "web_notes": True,            # save_pages 开着时，也抓 Moodle / Ed 链接到的课程笔记网页（老师的 github.io 讲义站之类）
-    "update_check": True,         # 每天查一次 GitHub 上有没有新版本，有就提示
+    "update_check": True,         # 每 6 小时查一次 GitHub 上有没有新版本，有就提示
     "name_limit": 80,             # 文件名最长几个字符：Windows 整条路径不能超过 260，课程/周次/文件夹/文件四层很容易超
     "pdf_extractor": "pypdf",     # PDF 抽文字用什么：pypdf（随包装好）或 pdftotext（要另装 poppler，排版更准）
 }

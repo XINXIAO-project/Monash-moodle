@@ -158,11 +158,12 @@ def _run_login():
         _login["running"] = False
 
 
-def start_sync() -> bool:
+def start_sync(quick: bool = False) -> bool:
+    """在后台同步。quick：到点了自己做的，多数时候只看有变化的活动（见 jobs.sync_moodle）。"""
     global _sync_thread
     if _sync_thread and _sync_thread.is_alive():
         return False
-    _sync_thread = threading.Thread(target=_safe_sync, name="sync", daemon=True)
+    _sync_thread = threading.Thread(target=_safe_sync, args=(quick,), name="sync", daemon=True)
     _sync_thread.start()
     return True
 
@@ -196,9 +197,9 @@ def _start_get_skipped(wanted: str) -> str:
     return f"已在后台补下 {len(picked)} 个文件（{names}），不受大小上限限制；下好后 list_files 能看到"
 
 
-def _safe_sync():
+def _safe_sync(quick: bool = False):
     try:
-        st = jobs.sync_all(log=log)
+        st = jobs.sync_all(log=log, quick=quick)
         log(f"同步完成：{json.dumps(st.get('errors') or {}, ensure_ascii=False)}")
     except Exception:  # noqa: BLE001
         log("同步出错：\n" + traceback.format_exc())
@@ -260,9 +261,9 @@ def _background_tick(every_sync: float, every_touch: float, last_touch: float) -
     """后台循环的一轮。返回更新后的“上次续期时间”。"""
     from . import update_check
     if update_check.enabled():
-        update_check.refresh()          # 自己控制频率：一天最多真查一次
+        update_check.refresh()          # 自己控制频率：每 6 小时真查一次
     if jobs.hours_since_sync() * 3600 >= every_sync:
-        start_sync()
+        start_sync(quick=True)
     if not load_settings().get("materials_only"):
         start_mail_sync()
         start_attendance_work()

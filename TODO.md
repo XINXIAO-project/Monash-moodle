@@ -13,12 +13,17 @@ What is done and what is left, in one place. Details of each release are in [CHA
 - [x] Moodle and Ed read-only, preview and confirmation for the rest ([security](docs/security.md)) / Moodle 和 Ed 只读，其他操作先预览再确认
 - [x] AI apps through a local MCP server, and the `monash` command / 接 AI 软件，也有命令行
 
-## Left before it is public / 公开之前还差
+## Not tried for real yet / 还没有真正试过的
 
-- [ ] Daily use on a real Mac, and on Linux with GNOME and KDE. So far only the `desktop` workflow has tried them / 找人在真的 Mac 和 Linux 电脑上天天用一段时间
+- [ ] Daily use on a real Mac, on Linux with GNOME and KDE, and on a Windows laptop with an ARM (Snapdragon) chip. So far only the `desktop` workflow has tried them / 找人在真的 Mac、Linux 和骁龙（ARM）芯片的 Windows 电脑上天天用一段时间
 - [ ] Signing in to a real OnTrack account from the window / 用真的 OnTrack 账号在窗口里登录一次
 - [ ] Checking in to a real class from the window, by a student who is there / 真的上课时在窗口里签到一次
-- [ ] Two-step sign-in on the GitHub account that publishes releases / 发布新版的 GitHub 账号打开两步验证
+- [ ] Installing on Windows 11 with Smart App Control switched on / 在开着“智能应用控制”的 Windows 11 上安装
+
+## For later / 以后再做
+
+- [ ] Google's review of the mail connection. Until then 100 people in total can connect their mail, and Google warns them first. It asks for a website on a domain of our own and a video ([0011](docs/adr/0011-mail-ontrack-and-attendance-in-the-window.md)) / 让 Google 审核邮箱连接。没审核以前总共只有 100 个人能连，而且会先看到 Google 的警告；审核要有自己的网站域名和一段视频
+- [ ] Signed installers, so that Windows and macOS stop warning about them. They cost money every year / 给安装文件买签名，Windows 和苹果电脑就不会再拦，每年要花钱
 
 ## Out of scope / 不做的
 

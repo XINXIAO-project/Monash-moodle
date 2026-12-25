@@ -8,7 +8,7 @@ Woban is maintained by students in their own time. Confirmed problems are fixed 
 
 ## Supported versions
 
-Only the latest version on the `main` branch of [this repository](https://github.com/XINXIAO-project/Monash-moodle) gets fixes. Update with `monash update`.
+Only the latest version on the `main` branch of [this repository](https://github.com/XINXIAO-project/Monash-moodle) gets fixes. Your pet tells you when there is a new one; press **Update**.
 
 ## What counts
 
@@ -18,6 +18,6 @@ Anything that could leak or misuse what the tool stores or reads, for example:
 - a tool reading files outside its two course-file folders;
 - a way to change anything on Moodle or Ed, which are only meant to be read;
 - sending mail, checking in or changing OnTrack without the student's confirmation;
-- a website or another program using the buttons in the wombat's window.
+- a website or another program using the buttons in the pet's window.
 
 How the tool protects these, with the code and tests behind each point, is in [docs/security.md](docs/security.md).

@@ -5,18 +5,23 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $env:PYTHONUTF8 = '1'
+$env:PYTHONHOME = $env:PYTHONPATH = $null      # 给电脑上别的 Python 设的，会让我们的打不开
 $env:UV_PYTHON_PREFERENCE = 'only-managed'      # 系统里的 Python 可能没装窗口组件
-# 界面语言直接问系统：Get-UICulture 会跟着控制台的编码变
-$chinese = ((Add-Type -Name Ui -Namespace Woban -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern ushort GetUserDefaultUILanguage();')::GetUserDefaultUILanguage() -band 0x3FF) -eq 4
+# ARM 芯片（骁龙）的电脑也用 x64 的 Python，Windows 11 直接就能运行：有的组件没有 ARM 版
+$arm = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE -eq 'ARM64'
+$version = if ($arm) { 'cpython-3.13-windows-x86_64-none' } else { '3.13' }
+# 界面语言直接问系统：Get-UICulture 会跟着控制台的编码变。学校、公司管着的电脑可能不让这样问，那就用它
+$chinese = (Get-UICulture).Name -like 'zh*'
+try { $chinese = ((Add-Type -Name Ui -Namespace Woban -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern ushort GetUserDefaultUILanguage();')::GetUserDefaultUILanguage() -band 0x3FF) -eq 4 } catch {}
 $folder = Split-Path -Parent $PSScriptRoot
 
 function Say([string]$zh, [string]$en, [string]$colour = 'White') {
     Write-Host $(if ($chinese) { $zh } else { $en }) -ForegroundColor $colour
 }
-function Finish([int]$code) {
+function Finish([int]$code, [bool]$read = $false) {
     if (-not $env:WOBAN_NO_PAUSE) {
         Write-Host ''
-        if ($code) { Say '按回车键关闭这个窗口' 'Press Enter to close this window' 'Gray'; [void](Read-Host) } else { Start-Sleep -Seconds 6 }
+        if ($code -or $read) { Say '按回车键关闭这个窗口' 'Press Enter to close this window' 'Gray'; [void](Read-Host) } else { Start-Sleep -Seconds 6 }
     }
     exit $code
 }
@@ -47,11 +52,13 @@ if ($Mode -eq 'uninstall') {
     $data = if ((Read-Host) -match '^\s*(y|yes|是)\s*$') { 'delete' } else { 'keep' }
     Say '正在卸载窝伴' 'Removing Woban'
     $said = & $python -m woban uninstall --data $data
-    if ($LASTEXITCODE) { $said | Write-Host; Stop-Here '没有卸完，按上面说的处理后再双击一次。' 'Not finished. Follow the message above, then double-click this file again.' }
+    $left = $LASTEXITCODE
+    if ($said) { Write-Host ''; $said | Write-Host }
+    if ($left) { Stop-Here '没有卸完。照上面说的做，再双击一次。' 'Not finished. Do what it says above, then double-click this file again.' }
     & $uv tool uninstall woban
     if ($LASTEXITCODE) { Stop-Here '程序还在用。退出 Claude 等连着它的软件，再双击一次。' 'The program is still in use. Quit Claude and other connected apps, then double-click this file again.' }
     Say '卸好了。' 'Removed.' 'Green'
-    Finish 0
+    Finish 0 ([bool]$said)
 }
 
 if (-not (Test-Path "$folder\pyproject.toml")) {
@@ -74,7 +81,7 @@ if ($python) {                                  # 更新：先收起桌宠，加
     $extras = if ($extras) { "[$extras]" } else { '' }
 }
 Say '2/3 安装程序' '2/3 Installing the program'
-& $uv tool install --quiet --force --reinstall --python 3.13 "$folder$extras"
+& $uv tool install --quiet --force --reinstall --python $version "$folder$extras"
 if ($LASTEXITCODE) {
     if ($python -and (Test-Path $python)) {
         Stop-Here '没装上，程序可能正在用。退出 Claude 等连着它的软件，再双击一次。' 'Not installed. The program may be in use: quit Claude and other connected apps, then double-click this file again.'

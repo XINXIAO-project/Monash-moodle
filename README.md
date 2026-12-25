@@ -17,13 +17,13 @@ A pet that lives on your desktop and keeps an eye on your Monash Moodle and Ed: 
 
 You need Chrome, Edge or Brave. You do not need administrator rights.
 
-1. **Download.** On the [project page](https://github.com/XINXIAO-project/Monash-moodle), choose the green **Code** button, then **Download ZIP**, and unzip the whole folder (right-click, Extract All). The project is currently private, so sign in to a GitHub account with access first, or ask someone who has access to send you the ZIP.
-2. **Double-click the installer.** On Windows it is `Install-Windows`, on a Mac `Install-Mac`. On Linux, right-click `Install-Linux` and choose **Run as a Program**. The first time takes a few minutes. When it is done, your pet appears at the bottom right of your screen.
+1. **Download** [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip) and unzip the whole folder (right-click, **Extract All**).
+2. **Double-click the installer** in that folder. On Windows it is `Install-Windows`, on a Mac `Install-Mac`. On Linux, right-click `Install-Linux` and choose **Run as a Program**. The first time takes a few minutes. When it is done, your pet appears at the bottom right of your screen.
 3. **Follow your pet.** Give it a name, then sign in to Moodle, connect Ed, check your units and sync once.
 
 <img src="docs/screenshots/desk-setup-en.png" alt="The first-run guide: name your pet, then four steps: sign in to Moodle, connect Ed, check your units and the first sync">
 
-> If Windows says it protected your PC, choose **More info**, then **Run anyway**. If a Mac refuses to open the file, go to System Settings → Privacy & Security and choose **Open Anyway** at the bottom. So far people have only used Woban on Windows. Installing, using and updating it on a Mac and on Linux is checked by an automatic test, so please tell us if something goes wrong there.
+> If Windows says it protected your PC, choose **More info**, then **Run anyway**. If a Mac refuses to open the file, go to System Settings → Privacy & Security and choose **Open Anyway** at the bottom. If it asks whether Terminal may use your Downloads folder, allow it. So far people have only used Woban on Windows. Installing, using and updating it on a Mac and on Linux is checked by an automatic test, so please tell us if something goes wrong there.
 
 Signing in to Moodle opens a separate window where you sign in to Monash as usual (Okta and MFA). Your password is never seen or stored. **Keep me signed in** is ticked for you; untick it on a shared computer. This one sign-in also covers OnTrack and attendance, and while the university still remembers it, Woban signs in again by itself.
 
@@ -72,7 +72,7 @@ It has 17 moves in eight groups: study, sport, music, food and drink, play, rest
 
 ### Settings
 
-Choose **Settings** on the card to rename it, change its look, change the language or campus time, pick which units to follow, adjust automatic syncing and the largest file size, or have it start with the computer.
+Choose **Settings** on the card to rename it, change its look, change the language or campus time, pick which units to follow, or adjust automatic syncing and the largest file size. Switch on **Start with the computer** there, so that it can remind you without being opened first.
 
 ### University mail, OnTrack and attendance
 
@@ -86,7 +86,7 @@ These are off until you choose **Connect** next to them in **Settings**, under *
 
 <img src="docs/screenshots/desk-ontrack-en.png" alt="The OnTrack page: tasks that need attention first, then one folder per unit">
 
-Google says that it has not verified this app when you connect your mail. That is because Woban has not been through Google's paid review. The app name should be **窝伴 Woban**; stop if it is anything else. Your mail comes straight from Google and is not saved on your computer. To go on, choose **Advanced**, then **Go to 窝伴 Woban (unsafe)**. If you also use Woban in an AI app, that app can read what you connect here. To remove a sign-in and its data from your computer, choose **Manage**, then **Disconnect**.
+Google says that it has not verified this app when you connect your mail. That is because Woban has not been through Google's review yet. The app name should be **窝伴 Woban**; stop if it is anything else. Until that review Google lets 100 people in total connect their mail. If it turns you away, everything else still works. Your mail comes straight from Google and is not saved on your computer. To go on, choose **Advanced**, then **Go to 窝伴 Woban (unsafe)**. If you also use Woban in an AI app, that app can read what you connect here. To remove a sign-in and its data from your computer, choose **Manage**, then **Disconnect**.
 
 ## Use it with an AI app
 
@@ -118,7 +118,8 @@ Start with **Check** at the bottom of **Settings**. It tests each part and puts 
 | Moodle sign-in expired | Click your pet and choose **Sign in to Moodle** |
 | Okta Verify asks again | The university ends a sign-in after some hours, for example overnight. One sign-in in Woban's window is enough for Moodle, OnTrack and attendance; leave **Keep me signed in** ticked there. Pages in your usual browser need a sign-in of their own, so let them open in **Woban's window** (in **Settings**) |
 | Ed token stopped working, or you want a new one | **Settings**, then **Change token** |
-| The pet is gone | Double-click Woban on your desktop |
+| The pet is gone | Double-click Woban on your desktop. With **Start with the computer** switched on in **Settings**, it is there every time you sign in to your computer |
+| Smart App Control blocks the installer, without a **Run anyway** | Some new Windows 11 computers block installer files like ours when they come from the internet. Right-click the `Woban.zip` you downloaded, choose **Properties**, tick **Unblock**, and unzip it again. We have no such computer to try it on, so tell us if it still does not work |
 | The installer says the program is in use | Quit Claude and other connected apps completely (on Windows, right-click the tray icon), then double-click the installer again |
 | A file does not show up in search | Sync once. Scanned PDFs and files over 30 MB (except zips) cannot be searched by content. Text that is only on a Moodle or Ed page is not saved, so look for it there. Files over the size limit are not downloaded; raise the limit in **Settings** |
 
@@ -128,9 +129,9 @@ Still stuck? Open an [issue](https://github.com/XINXIAO-project/Monash-moodle/is
 
 When a new version is out, your pet tells you. Press **Update** on its card, in **Settings** or in the menu of its icon. It installs the new version in a minute or two and opens again by itself. Your data, sign-ins and your pet's name and look stay, and if something goes wrong the old version stays too. To look for one right away, choose **Settings**, **Check for updates**.
 
-Updates come from the [releases](https://github.com/XINXIAO-project/Monash-moodle/releases) of this project, so while it is private only computers with access to it are told. You can also update by hand: download the new ZIP, unzip it and open the `Install` file for your system in it.
+Updates come from the [releases](https://github.com/XINXIAO-project/Monash-moodle/releases) of this project. You can also update by hand: download [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip) again, unzip it and open the `Install` file for your system in it.
 
-To uninstall, open `Uninstall-Windows`, `Uninstall-Mac` or `Uninstall-Linux` in the folder. It first asks whether to delete your files and sign-ins as well.
+To uninstall, open `Uninstall-Windows`, `Uninstall-Mac` or `Uninstall-Linux` in the folder you downloaded. If it is gone, download it again. It first asks whether to delete your files and sign-ins as well. The small program uv that the installer uses stays, because other programs may need it.
 
 ## Command line
 
@@ -155,7 +156,7 @@ Everything above works without commands. If you like a terminal, or need one of 
 To install by command you need [uv](https://docs.astral.sh/uv/getting-started/installation/) and [git](https://git-scm.com/downloads):
 
 ```bash
-uv tool install "woban @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install "woban @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash setup
 ```
 
@@ -194,14 +195,14 @@ monash ontrack sync
 **Google files linked from your units:** after you authorise it, linked Google Docs, Slides and Sheets are synced too. Access is read-only.
 
 ```bash
-uv tool install --reinstall "woban[gmail] @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install --reinstall "woban[gmail] @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash google login
 ```
 
 **Recording transcripts:** turn recordings into text with timestamps, so you can search for the minute a topic was explained. Transcription runs on your computer and needs about 1 GB of extra components.
 
 ```bash
-uv tool install --reinstall "woban[media] @ git+https://XINXIAO-project@github.com/XINXIAO-project/Monash-moodle.git"
+uv tool install --reinstall "woban[media] @ git+https://github.com/XINXIAO-project/Monash-moodle.git"
 monash media
 ```
 

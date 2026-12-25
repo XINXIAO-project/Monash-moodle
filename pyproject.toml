@@ -1,12 +1,12 @@
 [project]
 name = "woban"
 dynamic = ["version"]
-description = "Connect Monash Moodle and Ed to Claude, Codex, Cursor or any local MCP client via a local MCP server and CLI: deadlines, announcements, grades, full-text search over course materials and Ed posts, all on your own machine."
+description = "A desktop pet that keeps an eye on Monash Moodle and Ed: due dates, course files, search and marks, all on your own computer. Also a local MCP server for Claude, Codex, Cursor and others, and a command line."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 authors = [{ name = "XINXIAO-project" }]
-keywords = ["mcp", "model-context-protocol", "claude", "codex", "cursor", "moodle", "edstem", "monash", "cli", "study-tools"]
+keywords = ["desktop-pet", "moodle", "edstem", "monash", "study-tools", "mcp", "model-context-protocol", "claude", "codex", "cursor", "cli"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",

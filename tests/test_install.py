@@ -71,7 +71,7 @@ def test_mac_app_and_linux_entry(tmp_path, monkeypatch):
     assert shortcut.remove() and not app.exists()
     monkeypatch.setattr(shortcut, "_platform", lambda: "other")
     entry = shortcut.add()[0].read_text(encoding="utf-8")
-    assert "Name=Woban\n" in entry and 'Exec="/opt/my tools/python" "-m" "woban.pet" "show"\n' in entry and shortcut.installed()
+    assert "Name=Woban\nName[zh]=窝伴\n" in entry and 'Exec="/opt/my tools/python" "-m" "woban.pet" "show"\n' in entry and shortcut.installed()
     assert shortcut._quoted('100% $a"b') == r'"100%% \\$a\\"b"'                    # .desktop 自己的规则
     assert shortcut.remove() and not shortcut.installed()
 
@@ -90,12 +90,14 @@ def test_installer_files_fit_their_systems():
     for name in ("Install-Windows.cmd", "Uninstall-Windows.cmd"):
         text = (ROOT / name).read_bytes().decode("ascii")                           # 批处理里有中文会乱码
         assert "scripts\\install.ps1" in text and "goto" not in text
+        assert text.index("powershell") < text.index("exit /b %errorlevel%")         # 没装成的话，自动检查要看得出来
     script = (ROOT / "scripts" / "install.ps1").read_bytes()
     assert script.startswith(b"\xef\xbb\xbf")                                       # 没有 BOM，PowerShell 5.1 认不出中文
     body = script.decode("utf-8-sig")
     for code in re.findall(r"-c '([^']*)'", body):
         assert '"' not in code                                                      # PowerShell 5.1 传参时会丢掉双引号
         compile(code, "install", "exec")
+    assert "--python $version" in body and "'cpython-3.13-windows-x86_64-none'" in body          # ARM 的电脑上要 x64 的 Python
     mac = (ROOT / "Install-Mac.command").read_bytes()
     assert mac.startswith(b"#!/bin/bash\n") and b"\r" not in mac
     rules = (ROOT / ".gitattributes").read_text(encoding="utf-8")

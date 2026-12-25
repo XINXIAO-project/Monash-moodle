@@ -202,6 +202,21 @@ def test_the_mail_page_says_what_each_one_wants(window, joined, monkeypatch):  #
     assert "最新 5 封" in b.get("/mail")[2]
 
 
+def test_a_failed_mail_connection_names_the_limit_of_google(window):  # noqa: F811
+    p = window[0].pages()
+    s = {"step": "", "failed": "c_failed", "on": False, "problem": "", "at": "", "manage": False}
+    assert "100" in p.connect("mail", s) and "100 people" not in p.connect("ontrack", s) and p.t("c_failed") in p.connect("ontrack", s)
+
+
+def test_waiting_is_said_once(window, joined):  # noqa: F811
+    """第一次读的时候页面还是空的：“正在查”写一遍就够了，也不能说“没有邮件”。"""
+    p = window[0].pages()
+    s = {"busy": True, "problem": "", "at": "", "apps": []}
+    for page, empty in ((p.mail({"items": [], "url": "https://mail.google.com/"}, s), p.t("l_empty")), (p.ontrack([], s), p.t("o_empty"))):
+        assert page.count(p.t("looking")) == 1 and empty not in page
+    assert p.t("l_empty") in p.mail({"items": [], "url": "https://mail.google.com/"}, s | {"busy": False})
+
+
 def test_opening_the_mail_page_looks_for_new_mail(window, joined, monkeypatch):  # noqa: F811
     d, b = window
     _quiet(d, monkeypatch)

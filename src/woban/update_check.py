@@ -35,16 +35,19 @@ from .local_state import atomic_write
 
 PACKAGE = "woban"
 REPO = "XINXIAO-project/Monash-moodle"
-# 地址里写明账号：电脑上登录了几个 GitHub 账号时，git 不用停下来问用哪个（没有窗口可弹时会一直卡住）
-GIT_URL = f"git+https://{REPO.partition('/')[0]}@github.com/{REPO}.git"
+GIT_URL = f"git+https://github.com/{REPO}.git"
+# 仓库私有时才用的地址，写明账号：电脑上登录了几个 GitHub 账号时，git 不用停下来问用哪个（没有窗口可弹时会一直卡住）
+OWNER_URL = f"https://{REPO.partition('/')[0]}@github.com/{REPO}.git"
 API = f"https://api.github.com/repos/{REPO}"
 LATEST_PAGE = f"https://github.com/{REPO}/releases/latest"
+ISSUES = f"https://github.com/{REPO}/issues/new/choose"
 # 没有权限时安静地失败，不弹登录框
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "echo"}
 CACHE_FILE = HOME / "update-check.json"
 NOTE_LIMIT = 500
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 EVERY = 6 * 3600
+AGAIN = 60              # 没连上网的话，过这么多秒就可以再查。电脑刚开机时网络常常还没通，等 6 小时的话有人天天都查不到
 VERSION_RE = re.compile(r'__version__\s*=\s*"([0-9][0-9A-Za-z.\-+]*)"')
 TAG_RE = re.compile(r"v?([0-9]+(?:\.[0-9]+){1,3})")            # 测试版（v1.1.0-beta）不推给用户
 
@@ -149,8 +152,8 @@ def _tag_from_git(timeout: float) -> str | None:
     if not git:
         return None
     flags = {"creationflags": 0x08000000} if os.name == "nt" else {}
-    r = subprocess.run([git, "ls-remote", "--tags", "--refs", GIT_URL.removeprefix("git+")], stdin=subprocess.DEVNULL, capture_output=True,
-                       text=True, timeout=timeout + 15, env={**os.environ, **NO_PROMPT}, **flags)       # type: ignore[call-overload]
+    r = subprocess.run([git, "ls-remote", "--tags", "--refs", OWNER_URL], stdin=subprocess.DEVNULL, capture_output=True,
+                       encoding="utf-8", errors="replace", timeout=timeout + 15, env={**os.environ, **NO_PROMPT}, **flags)       # type: ignore[call-overload]
     tags = [t for t in re.findall(r"refs/tags/(\S+)", r.stdout) if TAG_RE.fullmatch(t)]
     return max(tags, key=lambda t: parse(t.removeprefix("v")), default=None)
 
@@ -196,14 +199,14 @@ def look() -> str | None:
 
 
 def refresh(force: bool = False) -> dict:
-    """需要的话查一次。网络出错就记下时间、下次再说，绝不抛出去。"""
+    """需要的话查一次。网络出错就过一会儿再说，绝不抛出去。"""
     cache = read_cache()
     if not force and time.time() - cache.get("checked_at", 0) < EVERY:
         return cache
     try:
         look()
     except Exception:  # noqa: BLE001  没网、GitHub 抽风：沿用上次的
-        _save(cache | {"checked_at": time.time()})
+        _save(cache | {"checked_at": time.time() - EVERY + AGAIN})
     return read_cache()
 
 

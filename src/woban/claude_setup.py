@@ -55,8 +55,8 @@ def desktop_running() -> bool:
     if sys.platform == "darwin":
         return subprocess.run(["pgrep", "-xq", "Claude"]).returncode == 0
     if os.name == "nt":
-        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Claude.exe", "/NH"], capture_output=True, text=True)
-        return "claude.exe" in r.stdout.lower()
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Claude.exe", "/NH"], capture_output=True)       # 不解码：没找到时它说的是当地的话
+        return b"claude.exe" in r.stdout.lower()
     return subprocess.run(["pgrep", "-x", "claude-desktop"], capture_output=True).returncode == 0
 
 
@@ -93,6 +93,14 @@ def _write_config(path: Path, cfg: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+def connected(path: Path) -> bool:
+    """这份配置里有没有我们。Claude Desktop 的和 Claude Code 的（~/.claude.json）写法一样；读不懂的当没有。"""
+    try:
+        return SERVER_NAME in (json.loads(path.read_text(encoding="utf-8-sig")).get("mcpServers") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
 def write_desktop_config(path: Path, command: list[str]) -> Path | None:
@@ -167,7 +175,7 @@ def install_code(log=print) -> bool:
         return False
     cmd = server_command()
     subprocess.run([claude, "mcp", "remove", "-s", "user", SERVER_NAME], capture_output=True)
-    r = subprocess.run([claude, "mcp", "add", "-s", "user", SERVER_NAME, "--", *cmd], capture_output=True, text=True)
+    r = subprocess.run([claude, "mcp", "add", "-s", "user", SERVER_NAME, "--", *cmd], capture_output=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         log(f"加进 Claude Code 失败：{(r.stderr or r.stdout).strip()}")
         return False

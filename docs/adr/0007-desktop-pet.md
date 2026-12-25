@@ -30,8 +30,6 @@ something matters and shows the next 7 days when clicked.
   background attempt as the MCP server (`session_recovery`), then waits for the student to
   click the sign-in button or a Moodle page.
 
-Costs: another background process, and a start-up entry outside the app (the `Run`
-registry key, a LaunchAgent or an XDG autostart file) that `monash uninstall`
-removes. Materials-only mode has no pet, because that mode does not read deadlines.
-Named profiles and `WOBAN_HOME` overrides can run it but not start it with the
-computer.
+Costs: another background process, which can start with the computer
+([0013](0013-start-with-the-computer.md)). Materials-only mode and named profiles have no
+pet, because they do not read deadlines.

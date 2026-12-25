@@ -18,7 +18,7 @@ from .edlib import TOKEN_PAGE
 from .pet_looks import DEFAULT, LOOKS
 from .pet_moves import MOVES, PACKS, of
 from .units import Unit
-from .update_check import LATEST_PAGE
+from .update_check import ISSUES, LATEST_PAGE
 
 NAMES = {"zh": "窝伴", "en": "Woban"}        # 同一个名字：窝伴的拼音，听起来也像 wombat
 # 学期的总评不在 Moodle 上。两个入口都是学校“Your results – when and how”那一页给的
@@ -107,7 +107,7 @@ pre{font-family:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;margin:0;p
 .bar .find{flex:1 0 100%;margin:0 0 6px;order:-1}main{padding:20px 16px 56px}h1{font-size:28px}.start{grid-template-columns:minmax(0,1fr)}
 .group{grid-template-columns:minmax(0,1fr)}.days>*{min-height:76px;padding-left:5px}.days span{white-space:nowrap;overflow:hidden}
 .line{grid-template-columns:minmax(0,1fr) auto}.line>*{grid-column:1/-1}.line small{grid-column:1/-1}.line .t{grid-column:1/-1;grid-row:auto}.line .unit,.line .end{grid-column:auto;grid-row:1}
-.marks{grid-template-columns:minmax(0,1fr)}.step{grid-template-columns:44px minmax(0,1fr)}.step>.acts{grid-column:2}.set{grid-template-columns:minmax(0,1fr)}}
+.marks{grid-template-columns:minmax(0,1fr)}.step{grid-template-columns:44px minmax(0,1fr)}.step>.acts{grid-column:2}.set{grid-template-columns:minmax(0,1fr)}.set>.do{justify-self:start}}
 """
 
 # 记住开着的文件夹、从桌宠点“新回复”进来时到那一栏并展开它（没有新的就展开看过的；自己刷新的时候不再跳过去）、去 Ed 读完帖子、看完公告和课件或去 Moodle 交完草稿回来时刷新、改设置后留在原来的位置、下拉框选了就生效、点了以后有反应。
@@ -127,7 +127,8 @@ addEventListener('submit',e=>{sessionStorage.setItem(key,scrollY);busy(e.submitt
 addEventListener('click',e=>{const a=e.target.closest('a');if(a&&!a.target&&!a.hash)busy(a,20000)});
 addEventListener('click',e=>{const a=e.target.closest('a[target]'),f=document.getElementById('out');if(f&&a&&/^https?:/.test(a.getAttribute('href'))){e.preventDefault();f.elements.url.value=a.getAttribute('href');f.elements.back.value=location.pathname+location.search;busy(a,900);f.submit()}});
 addEventListener('pageshow',()=>{root.classList.remove('wait');document.querySelectorAll('.busy').forEach(x=>x.classList.remove('busy'))});
-document.querySelectorAll('.set select').forEach(s=>{s.nextElementSibling.hidden=true;s.addEventListener('change',()=>s.form.requestSubmit())});"""
+document.querySelectorAll('.set select').forEach(s=>{s.nextElementSibling.hidden=true;s.addEventListener('change',()=>s.form.requestSubmit())});
+addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(!b)return;const what=document.getElementById(b.dataset.copy);getSelection().selectAllChildren(what);navigator.clipboard?.writeText(what.textContent).then(()=>{b.textContent=b.dataset.done},()=>{})});"""
 CSP = ("default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; "
        f"script-src 'sha256-{base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()}'")
 
@@ -154,7 +155,7 @@ WORDS = {
         "sync": "同步课件", "sync_now": "现在同步", "sync_do": "把 Moodle 和 Ed 上的新课件、新帖子拿到这台电脑上。", "syncing": "正在同步",
         "syncing_do": "已经 {t}。可以关掉这个窗口，它会在后台继续。", "sync_ed": "Ed", "sync_index": "整理", "sync_wait": "正在开始",
         "sync_last": "上次同步：{t}", "sync_never": "还没同步过", "sync_done": "同步完成", "sync_got": "新文件 {files} 个，新帖子 {posts} 个，新回复 {replies} 条",
-        "sync_part": "大部分同步好了，有几项没成功", "sync_part_do": "下次同步会自动重试这几项。", "sync_big": "{n} 个文件超过大小上限，没有下载。可以在设置里调高上限再同步。",
+        "sync_part": "大部分同步好了，有几项没成功", "sync_part_do": "下次同步会自动重试这几项。", "sync_big": "{n} 个文件超过大小上限，没有下载。可以在设置里调高上限再同步。", "sync_scan": "{n} 个文件里读不出文字，多半是扫描件：能打开，但搜不到里面的内容。",
         "sync_busy": "已经有一个同步在进行", "sync_busy_do": "等它做完就好，不用再点一次。",
         "err_moodle": "Moodle：登录过期了，或者连不上", "err_ed": "Ed：连不上，或者令牌失效了", "err_index": "搜索索引没有更新完", "err_web": "有几个课程网页没抓到",
         "minutes": "{m} 分 {s} 秒", "seconds": "{s} 秒",
@@ -168,7 +169,7 @@ WORDS = {
         "token": "连接 Ed", "token_1": "打开 Ed 的令牌页面（会在浏览器里打开）", "token_2": "点 Create Token，名字随便写，然后复制生成的那一串",
         "token_3": "粘贴到下面", "token_box": "Ed 令牌", "token_do": "连接", "token_note": "令牌只存在这台电脑上，随时可以在 Ed 的同一个页面删掉。",
         "units": "选课", "units_do": "勾上的课会同步课件、帖子和截止日期。", "units_ed": "只在 Ed 上", "save": "保存", "units_none": "Moodle 上没有找到你的课",
-        "saved": "已保存", "ed_ok": "Ed 连接好了", "ed_bad": "Ed 不认这个令牌。重新复制一次，注意要复制完整。", "ed_off": "好的，以后不再提醒 Ed。需要时可以在设置里连接。",
+        "saved": "已保存", "start_failed": "没能设成开机时出现。要是安全软件弹出了提示，选“允许”，再试一次。", "start_allow": "还差一步，苹果要你自己打开：在刚出现的“登录项”那一页，找到 woban，把它打开。", "ed_ok": "Ed 连接好了", "ed_bad": "Ed 不认这个令牌。重新复制一次，注意要复制完整。", "ed_off": "好的，以后不再提醒 Ed。需要时可以在设置里连接。",
         "ed_net": "连不上 Ed，检查一下网络再试。", "pick_one": "至少选一门课", "no_browser": "没有找到 Chrome、Edge 或 Brave。装一个再登录。",
         "joined": "已接好。重新打开那个软件，就可以问它“这周我有什么要交的”。", "join_quit": "Claude 还开着。先完全退出它（右下角托盘图标，右键，Quit），再点一次“接上”。",
         "join_bad": "没能自动接上，它的配置文件和预期的不一样。", "gone": "这个文件不在了，可能被老师换过。同步一次再试。",
@@ -177,7 +178,7 @@ WORDS = {
         "s_ed_ok": "已连接", "s_ed_no": "没有连接", "s_ed_off": "已设为不用", "s_ed_change": "换令牌", "s_units": "我的课", "s_units_none": "还没选",
         "s_sync": "同步", "s_auto": "自动同步", "s_auto_do": "桌宠开着时，每小时拿一次新课件和新帖子。", "s_size": "单个文件最大", "s_size_do": "超过的不下载，只留一个链接。",
         "s_any": "不限", "s_video": "下载录像", "s_video_do": "一个录像常常有几百 MB，默认不下。",
-        "s_pet": "桌宠", "s_name": "它的名字", "s_name_do": "打招呼和提醒你的时候用。", "s_start": "开机时出现", "s_start_do": "电脑一开，它就在桌面上。", "s_start_no": "现在用的是临时数据文件夹，不能设开机启动。", "s_lang": "语言", "s_lang_auto": "跟随系统",
+        "s_pet": "桌宠", "s_name": "它的名字", "s_name_do": "打招呼和提醒你的时候用。", "s_start": "开机时出现", "s_start_do": "电脑一开，它就在桌面上，不会漏掉提醒。", "s_lang": "语言", "s_lang_auto": "跟随系统",
         "s_zone": "校区", "s_zone_do": "Moodle 按这个时区显示时间。", "z_my": "马来西亚", "z_au": "澳大利亚（墨尔本）", "z_id": "印尼", "z_other": "其他",
         "s_looks": "形象和动作", "s_looks_do": "换一个你喜欢的，挑它会做的动作。", "s_looks_go": "去选",
         "looks": "形象和动作", "looks_do": "点一个，桌面上的马上跟着换。", "looks_back": "回到引导",
@@ -196,7 +197,7 @@ WORDS = {
         "help": "检查结果", "h_fine": "都正常", "h_bad": "有 {n} 项要处理", "h_browser": "登录用的浏览器", "h_browser_no": "没有找到 Chrome、Edge 或 Brave，装一个就好",
         "h_disk": "磁盘空间", "h_disk_ok": "还剩 {n} GB", "h_disk_no": "只剩 {n} GB，课件可能存不下", "h_moodle": "Moodle", "h_ed": "Ed", "h_sync": "同步",
         "h_net": "连不上，检查一下网络", "h_ok": "正常", "h_ed_bad": "令牌失效了，换一个新的", "h_sync_old": "{t}，有点久了", "h_report": "给帮你看问题的人",
-        "h_report_do": "里面没有密码和令牌，可以整段复制发给别人。", "h_report_open": "生成详细报告", "report": "详细报告",
+        "h_report_do": "里面没有密码和令牌，可以整段复制发给别人。", "h_report_open": "生成详细报告", "report": "详细报告", "copy": "复制", "copied": "已复制", "h_report_go": "到 GitHub 上反馈问题",
         "expired": "这个窗口过期了", "expired_do": "点一下桌面上的桌宠，重新打开就好。", "broke": "这一页没打开", "broke_do": "再点一次试试。一直这样的话，退出桌宠再打开。", "wrong": "没有这一页", "wrong_do": "从上面的标签重新进入。",
     },
     "en": {
@@ -220,8 +221,8 @@ WORDS = {
         "offline": "Cannot reach Moodle", "offline_do": "Check your connection, then open this page again.", "again": "Try again",
         "sync": "Sync files", "sync_now": "Sync now", "sync_do": "Get new files and posts from Moodle and Ed onto this computer.", "syncing": "Syncing",
         "syncing_do": "{t} so far. You can close this window, it keeps going in the background.", "sync_ed": "Ed", "sync_index": "Tidy up", "sync_wait": "Starting",
-        "sync_last": "Last synced {t}", "sync_never": "Not synced yet", "sync_done": "Sync finished", "sync_got": "{files} new files, {posts} new posts, {replies} new replies",
-        "sync_part": "Mostly done, but a few things did not work", "sync_part_do": "The next sync tries them again.", "sync_big": "{n} files are over the size limit and were not downloaded. Raise the limit in Settings and sync again.",
+        "sync_last": "Last synced {t}", "sync_never": "Not synced yet", "sync_done": "Sync finished", "sync_got": "New files: {files}, new posts: {posts}, new replies: {replies}",
+        "sync_part": "Mostly done, but a few things did not work", "sync_part_do": "The next sync tries them again.", "sync_big": "Not downloaded because of the size limit: {n}. Raise the limit in Settings and sync again.", "sync_scan": "Files without readable text, most likely scans: {n}. They open as usual, but search cannot look inside them.",
         "sync_busy": "A sync is already running", "sync_busy_do": "Wait for it to finish. There is no need to press again.",
         "err_moodle": "Moodle: sign-in expired, or no connection", "err_ed": "Ed: no connection, or the token no longer works", "err_index": "The search index is not complete", "err_web": "Some unit websites could not be read",
         "minutes": "{m} min {s} s", "seconds": "{s} s",
@@ -235,7 +236,7 @@ WORDS = {
         "token": "Connect Ed", "token_1": "Open the token page on Ed (in your browser)", "token_2": "Choose Create Token, give it any name, and copy the result",
         "token_3": "Paste it below", "token_box": "Ed token", "token_do": "Connect", "token_note": "The token stays on this computer. You can delete it on the same Ed page at any time.",
         "units": "Choose units", "units_do": "Ticked units bring in their files, posts and due dates.", "units_ed": "Only on Ed", "save": "Save", "units_none": "No units found on Moodle",
-        "saved": "Saved", "ed_ok": "Ed is connected", "ed_bad": "Ed did not accept this token. Copy it again and make sure you have all of it.", "ed_off": "Fine, Ed will not be mentioned again. You can connect it in Settings later.",
+        "saved": "Saved", "start_failed": "Could not set it to start with the computer. If a security program asks, choose Allow, then try again.", "start_allow": "One more step, which your Mac leaves to you: find woban on the Login Items page that just opened and switch it on.", "ed_ok": "Ed is connected", "ed_bad": "Ed did not accept this token. Copy it again and make sure you have all of it.", "ed_off": "Fine, Ed will not be mentioned again. You can connect it in Settings later.",
         "ed_net": "Cannot reach Ed. Check your connection and try again.", "pick_one": "Choose at least one unit", "no_browser": "No Chrome, Edge or Brave found. Install one, then sign in.",
         "joined": "Connected. Reopen that app and ask it “What do I have due this week?”", "join_quit": "Claude is still open. Quit it completely (tray icon, right-click, Quit), then press Connect again.",
         "join_bad": "Could not connect it: its settings file is not in the expected format.", "gone": "This file is no longer here. It may have been replaced. Sync, then try again.",
@@ -244,7 +245,7 @@ WORDS = {
         "s_ed_ok": "Connected", "s_ed_no": "Not connected", "s_ed_off": "Set to not use Ed", "s_ed_change": "Change token", "s_units": "My units", "s_units_none": "None chosen",
         "s_sync": "Sync", "s_auto": "Sync by itself", "s_auto_do": "While the pet is on the desktop, new files and posts arrive every hour.", "s_size": "Largest file", "s_size_do": "Bigger files are not downloaded, only linked.",
         "s_any": "No limit", "s_video": "Download recordings", "s_video_do": "One recording is often several hundred MB, so this is off.",
-        "s_pet": "Desktop pet", "s_name": "Its name", "s_name_do": "Used when it says hello and reminds you.", "s_start": "Start with the computer", "s_start_do": "Your pet is there as soon as you sign in to your computer.", "s_start_no": "Not available while a temporary data folder is in use.", "s_lang": "Language", "s_lang_auto": "Same as the system",
+        "s_pet": "Desktop pet", "s_name": "Its name", "s_name_do": "Used when it says hello and reminds you.", "s_start": "Start with the computer", "s_start_do": "Your pet is there as soon as you sign in to your computer, so no reminder is missed.", "s_lang": "Language", "s_lang_auto": "Same as the system",
         "s_zone": "Campus", "s_zone_do": "Moodle shows times in this time zone.", "z_my": "Malaysia", "z_au": "Australia (Melbourne)", "z_id": "Indonesia", "z_other": "Other",
         "s_looks": "Looks and moves", "s_looks_do": "Change to one you like and choose what it does.", "s_looks_go": "Choose",
         "looks": "Looks and moves", "looks_do": "Click one and the pet on your desktop changes right away.", "looks_back": "Back to the guide",
@@ -263,7 +264,7 @@ WORDS = {
         "help": "Results", "h_fine": "Everything works", "h_bad": "{n} things need attention", "h_browser": "Browser for signing in", "h_browser_no": "No Chrome, Edge or Brave found. Install one",
         "h_disk": "Disk space", "h_disk_ok": "{n} GB left", "h_disk_no": "Only {n} GB left, files may not fit", "h_moodle": "Moodle", "h_ed": "Ed", "h_sync": "Sync",
         "h_net": "No connection. Check your network", "h_ok": "Works", "h_ed_bad": "The token no longer works. Use a new one", "h_sync_old": "{t}, that is a while ago", "h_report": "For the person helping you",
-        "h_report_do": "It holds no passwords or tokens, so you can copy all of it and send it (in Chinese).", "h_report_open": "Make a detailed report", "report": "Detailed report",
+        "h_report_do": "It holds no passwords or tokens, so you can copy all of it and send it (in Chinese).", "h_report_open": "Make a detailed report", "report": "Detailed report", "copy": "Copy", "copied": "Copied", "h_report_go": "Report the problem on GitHub",
         "expired": "This window has expired", "expired_do": "Click the pet on your desktop to open it again.", "broke": "This page did not open", "broke_do": "Try again. If it keeps happening, quit the pet and open it again.", "wrong": "There is no such page", "wrong_do": "Use the tabs above.",
     },
 }
@@ -272,7 +273,7 @@ ED_HOME = "https://edstem.org/au/dashboard"
 LISTED = 6                                               # 待办右边那一列，新公告和新课件先列这么多
 TABS = (("todo", "/todo"), ("files", "/"), ("ed", ED_HOME), ("grades", "/grades"), ("settings", "/settings"))
 # 操作做完后页面上方说的话，只认这几个，网址里写别的不会显示
-SAID = ("saved", "ed_ok", "ed_bad", "ed_off", "ed_net", "pick_one", "no_browser", "joined", "join_quit", "join_bad", "gone", "no_update", "look_net", "update_busy")
+SAID = ("saved", "start_failed", "start_allow", "ed_ok", "ed_bad", "ed_off", "ed_net", "pick_one", "no_browser", "joined", "join_quit", "join_bad", "gone", "no_update", "look_net", "update_busy")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 Colours = Mapping[str, int]
 
@@ -621,6 +622,8 @@ class Pages:
                 say.append(t(word))
         if moodle.get("too_large"):
             say.append(t("sync_big", n=moodle["too_large"]))
+        if (status.get("index") or {}).get("failed"):
+            say.append(t("sync_scan", n=status["index"]["failed"]))
         if status.get("sync_state") != "partial":
             return t("sync_done"), "\n".join(say)
         return t("sync_part"), "\n".join([*say, t("sync_part_do")])
@@ -674,8 +677,8 @@ class Pages:
                f'<p class="soft">{t("ready_do" if ready else "hello_do")}</p>{name}</div></div>')
         end = ""
         if ready:
-            start = self._switch("autostart", bool(s["start"]), t("s_start"), back="/setup", can=s["start"] is not None)
-            end = (f'<div class="gap">{self._set(t("s_start"), t("s_start_do") if s["start"] is not None else t("s_start_no"), start)}</div>'
+            start = self._switch("autostart", s["start"], t("s_start"), back="/setup")
+            end = (f'<div class="gap">{self._set(t("s_start"), t("s_start_do"), start)}</div>'
                    f'<p style="margin-top:24px">{self.go("/todo", t("go_todo"))}</p>')
         return self.shell(t("ready" if ready else "hello"), top + "".join(steps) + end)
 
@@ -694,7 +697,7 @@ class Pages:
         if not rows:
             return self.shell(t("units"), self.head(t("units"), "", t("units_none")), "settings")
         only = f' <small>{t("units_ed")}</small>'
-        items = "".join(f'<li><label><input type="checkbox" name="unit" value="{esc(r["key"])}"{" checked" if r["on"] else ""}>{self.chip(r["unit"])}'
+        items = "".join(f'<li><label><input type="checkbox" name="unit" value="{esc(r["key"])}"{" checked" if r["on"] else ""}>{self.chip(r["unit"]) if r["unit"].codes else "<span></span>"}'
                         f'<span>{esc(unit_names.LEADING.sub("", r["name"]) or r["name"])}{only if r["ed_only"] else ""}</span></label></li>' for r in rows)
         form = self.form("units", f'<ul class="list pick">{items}</ul><div class="foot"><button class="do">{t("save")}</button></div>', back=back)
         return self.shell(t("units"), self.head(t("units"), "", t("units_do")) + form, "settings")
@@ -713,8 +716,8 @@ class Pages:
     def _group(self, title: str, *rows: str, under: str = "") -> str:
         return f'<section class="sets"><h2>{title}</h2>{f"<p class=soft>{under}</p>" if under else ""}<div>{"".join(rows)}</div></section>'
 
-    def _switch(self, key: str, on: bool, label: str, back: str = "/settings", can: bool = True) -> str:
-        return self.form("set", f'<button class="switch" role="switch" aria-checked="{"true" if on else "false"}" aria-label="{esc(label)}"{"" if can else " disabled"}></button>',
+    def _switch(self, key: str, on: bool, label: str, back: str = "/settings") -> str:
+        return self.form("set", f'<button class="switch" role="switch" aria-checked="{"true" if on else "false"}" aria-label="{esc(label)}"></button>',
                          key=key, value="0" if on else "1", back=back)
 
     def _choose(self, key: str, value: str, options: list[tuple[str, str]], label: str) -> str:
@@ -731,7 +734,6 @@ class Pages:
                 for a in s["apps"]]
         sizes = [("50", "50 MB"), ("100", "100 MB"), ("300", "300 MB"), ("1000", "1 GB"), ("0", t("s_any"))]
         zones = [("Asia/Kuala_Lumpur", t("z_my")), ("Australia/Melbourne", t("z_au")), ("Asia/Jakarta", t("z_id"))]
-        start = s["start"]
         return self.shell(t("settings"), s["banner"] + self.head(t("settings")) + group(
             t("s_account"),
             self._set("Moodle", t("s_moodle_ok") if s["signed_in"] else t("s_moodle_no"), self.button("sign-in", t("s_moodle_again") if s["signed_in"] else t("sign_in"), quiet=s["signed_in"], back="/settings")),
@@ -748,7 +750,7 @@ class Pages:
             t("s_pet"),
             self._set(t("s_name"), t("s_name_do"), self.name_form("/settings")),
             self._set(t("s_looks"), t("s_looks_do"), self.go("/pet", t("s_looks_go"), quiet=True)),
-            self._set(t("s_start"), t("s_start_do") if start is not None else t("s_start_no"), self._switch("autostart", bool(start), t("s_start"), can=start is not None)),
+            self._set(t("s_start"), t("s_start_do"), self._switch("autostart", s["start"], t("s_start"))),
             self._set(t("s_lang"), "", self._choose("lang", s["lang"], [("", t("s_lang_auto")), ("zh", "中文"), ("en", "English")], t("s_lang"))),
             self._set(t("s_zone"), t("s_zone_do"), self._choose("timezone", s["timezone"], zones, t("s_zone"))),
         ) + group(t("s_ai"), *(apps or [f'<p class="set soft">{t("s_ai_none")}</p>']), under=t("s_ai_do"))
@@ -806,7 +808,11 @@ class Pages:
         return self.shell(t("help"), self.head(t("help"), self.go("/help", t("again"), quiet=True), t("h_bad", n=bad) if bad else t("h_fine")) + body + more, "settings")
 
     def report(self, text: str) -> str:
-        return self.shell(self.t("report"), self.head(self.t("report"), "", self.t("h_report_do")) + f"<pre>{esc(text)}</pre>", "settings")
+        """整段复制，去 GitHub 上说。复制在 SCRIPT 里。"""
+        t = self.t
+        copy = f'<button type="button" class="do" data-copy="report" data-done="{esc(t("copied"))}">{esc(t("copy"))}</button>'
+        body = f'<pre id="report">{esc(text)}</pre><p class="gap"><a {self.out(ISSUES)}>{t("h_report_go")} ↗</a></p>'
+        return self.shell(t("report"), self.head(t("report"), copy, t("h_report_do")) + body, "settings")
 
     def problem(self, title: str, text: str, current: str = "") -> str:
         return self.shell(self.t(title), self.head(self.t(title), "", self.t(text)), current)

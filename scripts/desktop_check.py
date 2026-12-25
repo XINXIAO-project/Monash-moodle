@@ -2,7 +2,9 @@
 
     用装好的那份窝伴自己的 Python 运行：python desktop_check.py <放截图的文件夹> first     刚装好时自己打开的桌宠和引导窗口
                                           python desktop_check.py <放截图的文件夹> look      桌宠、卡片、图标、最小化、通知
+                                          python desktop_check.py <放截图的文件夹> start     开机启动：照系统登录后的做法启动它
                                           python desktop_check.py <放截图的文件夹> update    从一个编出来的新版本更新自己
+                                          python desktop_check.py <放截图的文件夹> leave     卸载以前：记下哪些地方放过东西
 会放图标、发通知、换掉装着的程序，所以只在用完就扔的电脑或者隔离的目录里跑。
 """
 from __future__ import annotations
@@ -201,6 +203,64 @@ def look() -> int:
     return len(problems)
 
 
+# ---------------------------------------------------------------- 开机启动
+
+def start() -> int:
+    """打开开关，再照系统登录后的做法启动它：Windows 打开“启动”文件夹里的快捷方式，苹果交给 launchd，Linux 由桌面自己的程序来开。"""
+    from woban import pet, startup
+    pet.save_state(pet.load_state() | {"welcomed": True, "name": "Biscuit"})
+    check("it is off until somebody switches it on", not startup.is_on())
+    check(f"the switch works: {startup.turn(True)!r}", startup.is_on())
+    entry = startup.places()[0]
+    say("     the entry:", entry.name, "" if WINDOWS else "\n" + entry.read_text(encoding="utf-8"))
+    trap = Path.home() / "random.py"                  # 学生的主目录里常有练习用的文件，不能挡住桌宠
+    trap.write_text("raise SystemExit('the wrong random')\n", encoding="utf-8")
+    domain = "" if WINDOWS else f"gui/{os.getuid()}"
+    if WINDOWS:
+        subprocess.run(["explorer.exe", str(entry)], timeout=30)
+    elif sys.platform == "darwin":
+        added = subprocess.run(["launchctl", "bootstrap", domain, str(entry)], capture_output=True, text=True, timeout=30)
+        check(f"macOS accepts the entry {added.stderr.strip()}", added.returncode == 0)
+    else:
+        generator = Path("/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator")
+        if generator.exists():                        # GNOME 和 KDE 登录后用它来读这些文件
+            folders = [OUT / "units" / name for name in ("normal", "early", "late")]
+            for folder in folders:
+                folder.mkdir(parents=True)
+            subprocess.run([generator, *folders], timeout=30, env={**os.environ, "XDG_CURRENT_DESKTOP": "GNOME", "SYSTEMD_LOG_TARGET": "console"})
+            made = list((OUT / "units").rglob("app-woban*.service"))
+            check("the systems of GNOME and KDE accept the entry", made)
+            say(*(unit.read_text(encoding="utf-8") for unit in made))
+        subprocess.run(["gio", "launch", str(entry)], cwd=Path.home(), timeout=30)
+    end = time.monotonic() + 45
+    while not pet.running() and time.monotonic() < end:
+        time.sleep(0.5)
+    check("the system starts the pet", pet.running())
+    time.sleep(6)
+    shot("8-started-with-the-computer")
+    if sys.platform == "darwin":
+        from rubicon.objc import ObjCClass
+        say("     status:", startup._apple().statusForLegacyURL(ObjCClass("NSURL").fileURLWithPath(str(entry))))
+        known = subprocess.run(["sudo", "-n", "sfltool", "dumpbtm"], capture_output=True, text=True, timeout=60).stdout.split("\n #")
+        say(*(item for item in known if "woban" in item))
+        subprocess.run(["open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"], timeout=30)
+        time.sleep(8)
+        shot("9-login-items")
+        subprocess.run(["osascript", "-e", 'quit app "System Settings"'], capture_output=True, timeout=30)
+    if WINDOWS:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, startup.SWITCHES) as key:
+            winreg.SetValueEx(key, entry.name, 0, winreg.REG_BINARY, b"\x03" + bytes(11))
+        check("switched off in Task Manager, it shows as off", not startup.is_on())
+        check("switching it on here switches it on there", startup.turn(True) == "" and startup.is_on())
+    check("it stops when asked", pet.stop(15) and not pet.running())
+    if sys.platform == "darwin":
+        subprocess.run(["launchctl", "bootout", f"{domain}/{entry.stem}"], capture_output=True, timeout=30)
+    check("switched off, nothing is left", startup.turn(False) == "" and not entry.exists() and not startup.is_on())
+    trap.unlink()
+    return len(problems)
+
+
 # ---------------------------------------------------------------- 更新一次
 
 def publish(folder: Path) -> None:
@@ -278,9 +338,27 @@ def update() -> int:
     return len(problems)
 
 
+# ---------------------------------------------------------------- 卸载以前
+
+def leave() -> int:
+    """让它像平时用着的样子：桌宠开着，开机启动也打开了。放过东西的地方写进 places.txt，双击卸载以后一处都不该剩。"""
+    from woban import paths, pet, shortcut, startup
+    check(f"start with the computer is on: {startup.turn(True)!r}", startup.is_on())
+    pet.start()
+    time.sleep(8)
+    check("the pet is on the desktop", pet.running())
+    icons = [p for name in ("窝伴", "Woban") for p in shortcut.places(name) if p.exists()]
+    entries = [p for p in startup.places() if p.exists()]
+    check(f"there is an icon and a start-up entry {[p.name for p in icons + entries]}", icons and entries)
+    commands = [Path(found) for name in ("monash", "woban") if (found := shutil.which(name))]
+    places = [paths.HOME, paths.SECRETS_DIR, *icons, *entries, *commands, Path(sys.prefix)]
+    (OUT / "places.txt").write_text("".join(f"{p}\n" for p in places), encoding="utf-8", newline="\n")
+    return len(problems)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     say(f"---- {sys.argv[2]} on {sys.platform}, Python {sys.version.split()[0]}")
-    sys.exit(min(1, {"first": first, "look": look, "update": update}[sys.argv[2]]()))
+    sys.exit(min(1, {"first": first, "look": look, "start": start, "update": update, "leave": leave}[sys.argv[2]]()))
 elif HUB:
     pretend_to_be_github()

@@ -8,7 +8,7 @@ First release of Woban, 窝伴 in Chinese: a desktop pet that keeps an eye on Mo
 
 **Everything by mouse** ([ADR 0008](docs/adr/0008-the-pet-is-the-app.md))
 
-- Install by opening `Install-Windows`, `Install-Mac` or `Install-Linux` in the downloaded folder. It adds an icon, starts the pet and opens a guide with four steps: sign in to Moodle, connect Ed, check your units, sync. The matching `Uninstall` file removes it. Nobody needs a terminal.
+- Install by opening `Install-Windows`, `Install-Mac` or `Install-Linux` in the downloaded folder. It adds an icon, starts the pet and opens a guide with four steps: sign in to Moodle, connect Ed, check your units, sync. The matching `Uninstall` file removes it, and your data as well if you say so. Nobody needs a terminal.
 - You name the pet. It asks when it first appears, and uses the name when it says hello and reminds you. Rename it in Settings or by right-clicking.
 - You choose who it is: a wombat, koala, little penguin, cockatoo, kangaroo, echidna or ginger cat, all drawn for Woban. Right-click it and choose Looks and moves; the one on your desktop changes right away.
 - It has 17 moves in eight groups, such as reading, lifting weights, dancing, drinking coffee, blowing bubble gum, taking a nap and walking around. Click one to see it, and switch off the groups you do not like. It does one by itself every minute or two, and only studies with you when something is due within 24 hours. It keeps still at night and when you ask not to be disturbed today.
@@ -29,7 +29,7 @@ First release of Woban, 窝伴 in Chinese: a desktop pet that keeps an eye on Mo
 - Units are shown with their names, not only their codes. A unit taught under two codes shows both, counts as one unit and can be found by either code.
 - One university sign-in for everything ([ADR 0012](docs/adr/0012-one-sign-in.md)). Moodle, OnTrack and attendance share one sign-in window. While Okta still remembers it, whatever has expired signs in again in the background, without a window and without Okta Verify. Keep me signed in is ticked for you, and stays off once you untick it.
 - Announcements, posts and unit pages open on the original sites. Moodle, OnTrack and attendance pages open in a window of Woban's own that is already signed in. If the Moodle sign-in has expired, Woban signs in first and then opens the page you clicked. Settings can send them to your usual browser instead, where Ed, Gmail and everything else opens. The card closes when you follow a link from it.
-- New files and posts arrive by themselves every hour while the pet is running.
+- New files and posts arrive by themselves every hour while the pet is running. This takes seconds, because it only asks Moodle about what may have changed and looks at everything every 3 hours ([details](docs/reliability.md#how-much-a-sync-asks-for)).
 - Only files your teachers uploaded are saved. Text on Moodle and Ed pages, web notes and lists of links are no longer copied into `.md` files; read them on the site. `monash config save_pages true` brings the copies back, for searching or exporting that text.
 
 **University mail, OnTrack and attendance** ([ADR 0011](docs/adr/0011-mail-ontrack-and-attendance-in-the-window.md))
@@ -43,7 +43,8 @@ First release of Woban, 窝伴 in Chinese: a desktop pet that keeps an eye on Mo
 
 **Settings and updates**
 
-- Settings covers accounts, units, automatic sync, file size limit, recordings, language, campus time, starting with the computer and connecting AI apps. A check page tests each part in plain words, with a button next to what it can fix.
+- Settings covers accounts, units, automatic sync, file size limit, recordings, language, campus time, starting with the computer and connecting AI apps. A check page tests each part in plain words, with a button next to what it can fix. When something goes wrong in the background, a record of it stays on your computer and is part of the detailed report. If the pet cannot open at all, a message says so.
+- Start with the computer is one switch: at the end of the guide, in Settings and in the right-click menu ([ADR 0013](docs/adr/0013-start-with-the-computer.md)). It is off until you switch it on. When you switch it off in Task Manager or in the settings of your Mac or Linux desktop, Woban shows it as off too. While the network is still coming up, the pet tries again within seconds, and the hourly sync makes way for your other programs.
 - One-click updates ([ADR 0010](docs/adr/0010-one-click-updates.md)). The pet looks for a new release on GitHub every few hours, tells you once, and installs it when you press Update. It then opens again by itself. Your data stays, and the old version is put back if anything goes wrong.
 - For AI apps there is a local MCP server, and for the terminal the `monash` command (`woban` runs the same one). Moodle and Ed are only ever read ([ADR 0002](docs/adr/0002-read-only-public-package.md)).
 

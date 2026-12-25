@@ -313,6 +313,7 @@ def sync_course(con, course: dict, *, ed_conn=None, refresh=False, client=None, 
         for r in ed_conn.execute("SELECT f.*, c.code FROM lesson_files f JOIN courses c ON c.id=f.course_id WHERE f.type='webpage'"):
             if code and code.upper() in re.split(r"[/\s]+", (r["code"] or "").upper()):
                 targets.append((dict(r), ed_conn))
+    said = set()                                 # 同一个原因说一次就够
     for r, ec in targets:
         url = r["url"]
         if not parse_link(url):
@@ -366,5 +367,7 @@ def sync_course(con, course: dict, *, ed_conn=None, refresh=False, client=None, 
             reason = str(e) if isinstance(e, GoogleError) else "Google 导出失败，请检查网络或本地文件权限后重试"
             con.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?,?)",
                         (cid,"google_failed",r.get("folder") or "Ed Lessons",r["title"],url,reason,now_iso()))
-            log(f"  Google：{reason}")
+            if reason not in said:
+                log(f"  Google：{reason}")
+            said.add(reason)
         con.commit()
