@@ -2,6 +2,7 @@
 import json
 import re
 import struct
+import sys
 import time
 
 import pytest
@@ -294,15 +295,21 @@ def test_a_move_picked_on_the_page_is_shown_even_when_minimised(p):
 
 def test_the_window_has_room_around_the_pet_on_every_side_of_the_screen(p, monkeypatch):
     """窗口比形象大一圈；放在主屏左边、上边的显示器上，坐标是负的，也要在原来的地方。"""
+    asked, move = [], p.root.geometry
+    monkeypatch.setattr(p.root, "geometry", lambda text: (asked.append(text), move(text)))
     monkeypatch.setattr(p, "area", lambda: (-2000, -1000, 5000, 3000))
     for x, y in ((300, 400), (0, 0), (-1500, 50), (200, -700)):
         p.place(x, y)
         p.root.update()
-        assert (p.root.winfo_x(), p.root.winfo_y()) == (x - LEFT * p.scale, y - TOP * p.scale)
+        left, top = x - LEFT * p.scale, y - TOP * p.scale
+        assert asked[-1] == f"{W * p.scale}x{H * p.scale}+{left}+{top}"
+        if sys.platform != "darwin" or top > 100:               # 苹果系统不让窗口盖住最上面的菜单栏，会自己往下挪
+            assert (p.root.winfo_x(), p.root.winfo_y()) == (left, top)
         assert (p.root.winfo_width(), p.root.winfo_height()) == (W * p.scale, H * p.scale) and (p.w, p.h) == (BODY_W * p.scale, BODY_H * p.scale)
-    p.show_card()
-    p.root.update()
-    assert abs(p.card.winfo_x() + p.card.winfo_width() - (200 + p.w)) < 30 and p.card.winfo_y() < 0
+    if sys.platform != "darwin":
+        p.show_card()
+        p.root.update()
+        assert abs(p.card.winfo_x() + p.card.winfo_width() - (200 + p.w)) < 30 and p.card.winfo_y() < 0
 
 
 def test_a_damaged_choice_falls_back(monkeypatch):
