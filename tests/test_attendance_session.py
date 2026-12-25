@@ -1,5 +1,6 @@
 import json
 import ssl
+import time
 import urllib.error
 from unittest.mock import Mock
 
@@ -138,6 +139,9 @@ def test_a_sign_in_elsewhere_ends_the_cooldown(window):
     window.urls = ['https://monashuni.okta.com/app']
     assert S.maintain()['status'] == 'needs_login' and S.maintain()['checked'] is False and len(window.started) == 1
     window.urls = [A.ORIGIN + '/student/Default.aspx']
+    now = time.time()
+    while time.time() < now + .001:             # Windows 上旧的 Python 时钟 16 毫秒才走一格，不等的话两件事是同一时刻
+        pass
     B._okta_is_back()
     assert S.maintain()['status'] == 'recovered' and len(window.started) == 2
 
