@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime
 
 from . import edlib, edquery
 from .edquery import STATE_FILTERS
+from .output import local_time
 
 
 def _want_json(args) -> bool:
@@ -37,7 +37,7 @@ def _when(iso: str | None) -> str:
     if not iso:
         return "-"
     try:
-        return datetime.fromisoformat(iso).astimezone().strftime("%m-%d %H:%M")
+        return local_time(iso, "%m-%d %H:%M")
     except ValueError:
         return iso[:16]
 
@@ -130,6 +130,8 @@ def _render_new(d: dict) -> str:
             out += _render_replies(t, 140)
     if len(out) == 1:
         out.append("没有新动态。")
+    if d.get("has_more"):
+        out.append("还有动态未列出。按同一课程范围再查一次可继续看。用了 --since 或 --peek 时请调大 --limit。")
     return "\n".join(out)
 
 
@@ -157,7 +159,8 @@ def cmd_following(args):
 def _render_lessons(rows: list[dict]) -> str:
     if not rows:
         return "（没有课程内容；先 monash sync）"
-    out, last, course = [], None, None
+    out: list[str] = []
+    last = course = None
     mark = {"completed": "✅", "attempted": "◐", "unattempted": "○"}
     for x in rows:
         if x.get("course") != course:

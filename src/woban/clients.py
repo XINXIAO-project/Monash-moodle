@@ -101,7 +101,8 @@ def _atomic_write(path: Path, text: str) -> None:
 
 def write_json(path: Path, fmt: str, command: list[str]) -> Path | None:
     """加上（或更新）monash 这一项，其他内容原样保留。返回备份路径。文件不是合法 JSON 时抛 ValueError。"""
-    cfg, backup = {}, None
+    cfg: dict[str, object] = {}
+    backup = None
     if path.exists():
         raw = path.read_text(encoding="utf-8-sig")
         cfg = json.loads(raw) if raw.strip() else {}
@@ -111,9 +112,10 @@ def write_json(path: Path, fmt: str, command: list[str]) -> Path | None:
     key = "servers" if fmt == "vscode" else "mcpServers"
     if cfg.get(key) is None:
         cfg[key] = {}
-    if not isinstance(cfg[key], dict):
+    servers = cfg[key]
+    if not isinstance(servers, dict):
         raise ValueError(f"{path} 里的 {key} 不是一个对象")
-    cfg[key][SERVER_NAME] = entry(fmt, command)
+    servers[SERVER_NAME] = entry(fmt, command)
     _atomic_write(path, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     return backup
 

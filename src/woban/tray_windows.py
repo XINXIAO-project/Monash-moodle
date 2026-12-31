@@ -172,7 +172,7 @@ class Tray:
         self.image = self._load()
         kind = _Class(lpfnWndProc=ctypes.cast(procedure, ctypes.c_void_p), hInstance=instance, lpszClassName=name)
         user.RegisterClassW(ctypes.byref(kind))
-        self.window = user.CreateWindowExW(0, name, "Woban", 0, 0, 0, 0, 0, None, None, instance, None)
+        self.window = user.CreateWindowExW(0, name, "Anban", 0, 0, 0, 0, 0, None, None, instance, None)
         if self.window:
             self._add()
         self.ready.set()

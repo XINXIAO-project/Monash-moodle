@@ -56,6 +56,44 @@ def test_an_open_window_stops_it_before_anything_is_deleted(home, monkeypatch, c
     assert (home / "secrets" / "gmail-token.json").exists() and "先把它们关掉" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("folder", ["pages-2", "profiles/new/pages-2"])
+def test_new_window_during_uninstall_is_detected_before_revocation(home, monkeypatch, folder):
+    first, second = home / "pages-1", home / folder
+    first.mkdir()
+    active = {first}
+
+    def check_twice(done):
+        assert not done()
+        active.remove(first)
+        second.mkdir(parents=True)
+        active.add(second)
+        return done()
+
+    monkeypatch.setattr(cli_manage, "_settles", check_twice)
+    monkeypatch.setattr(site_window, "_running", active.__contains__)
+    monkeypatch.setattr(G, "revoke_token", lambda _: pytest.fail("the new window is still active"))
+    assert not cli.delete_all_data(home, home / "secrets")
+    assert (home / "secrets" / "gmail-token.json").exists()
+
+
+def test_uninstall_includes_profiles_created_while_waiting(home, monkeypatch):
+    token = home / "profiles/new/secrets/gmail-token.json"
+    revoked = []
+
+    def running(folder):
+        if folder == home / "browser-profile" and not token.exists():
+            token.parent.mkdir(parents=True)
+            token.write_text("{}")
+            return True
+        return False
+
+    monkeypatch.setattr(cli_manage, "_settles", lambda done: done() or done())
+    monkeypatch.setattr(site_window, "_running", running)
+    monkeypatch.setattr(G, "revoke_token", revoked.append)
+    assert cli.delete_all_data(home, home / "secrets")
+    assert token in revoked and not home.exists()
+
+
 def test_files_in_use_are_not_called_deleted(home, monkeypatch, capsys):
     monkeypatch.setattr(G, "revoke_token", lambda path: None)
     (home / "secrets" / "ed-token").write_text("made up")

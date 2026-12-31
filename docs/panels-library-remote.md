@@ -63,7 +63,7 @@ Do not proxy this local library onto a public interface. Stop it with Ctrl-C.
 This mode is for owners who want to host **their own** data. It is not a shared
 student hosting service, and there is no public server. Use a separate OS account and data directory for each owner.
 
-1. Install and set up Woban under the intended account. Complete Moodle login
+1. Install and set up Anban under the intended account. Complete Moodle login
    and enter the Ed token on that machine's own terminal. Use `WOBAN_HOME` if
    you need a separate data home; use the same value for serving and pairing.
 2. Provide a domain with HTTPS and a reverse proxy to the loopback port. Then run:
@@ -134,7 +134,7 @@ location ~ ^/(mcp|oauth/(register|authorize|token)|\.well-known/oauth-(protected
 ```
 
 Use the actual public authority in Host, including a non-default port if used.
-Do not expose `monash library` or the Woban data directory through that proxy.
+Do not expose `monash library` or the Anban data directory through that proxy.
 
 ## Checking your own server
 

@@ -66,18 +66,18 @@ jobs:
         shell: bash
         run: |
           mkdir -p shots "$HOME/Downloads"
-          "$(command -v python3 || command -v python)" scripts/release_files.py zip "$HOME/Downloads/Woban.zip"
+          "$(command -v python3 || command -v python)" scripts/release_files.py zip "$HOME/Downloads/Anban.zip"
           cd "$HOME/Downloads"
           case "$RUNNER_OS" in
-            Windows) powershell -NoProfile -Command 'Expand-Archive Woban.zip Woban' ;;
-            macOS) ditto -x -k Woban.zip Woban ;;
-            *) unzip -q Woban.zip -d Woban ;;
+            Windows) powershell -NoProfile -Command 'Expand-Archive Anban.zip Anban' ;;
+            macOS) ditto -x -k Anban.zip Anban ;;
+            *) unzip -q Anban.zip -d Anban ;;
           esac
-          ls -l Woban
+          ls -l Anban
       - name: 双击安装
         shell: bash
         run: |
-          shots="$PWD/shots"; cd "$HOME/Downloads/Woban"
+          shots="$PWD/shots"; cd "$HOME/Downloads/Anban"
           # 不接管道：桌宠留在后台，管道等不到头
           case "$RUNNER_OS" in
             Windows) cmd //c Install-Windows.cmd >"$shots/install.txt" 2>&1 </dev/null || bad=1 ;;
@@ -118,7 +118,7 @@ jobs:
         shell: bash
         run: |
           export PATH="$PATH:$HOME/.local/bin"
-          shots="$PWD/shots"; cd "$HOME/Downloads/Woban"
+          shots="$PWD/shots"; cd "$HOME/Downloads/Anban"
           case "$RUNNER_OS" in
             Windows) echo y | cmd //c Uninstall-Windows.cmd >"$shots/uninstall.txt" 2>&1 || bad=1 ;;
             macOS) echo y | ./Uninstall-Mac.command >"$shots/uninstall.txt" 2>&1 || bad=1 ;;

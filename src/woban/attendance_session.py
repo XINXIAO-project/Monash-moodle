@@ -45,12 +45,15 @@ def _require_personal_mode():
         raise PermissionError('只导课程资料模式下不能维护个人考勤登录')
 
 
-def renew(timeout=30):
-    """Try the Okta sign-in kept in the login window's profile; never enter credentials or answer MFA."""
+def renew(timeout=30, fresh=False):
+    """Try the Okta sign-in kept in the login window's profile; never enter credentials or answer MFA.
+
+    fresh: get a new sign-in even though the current one still works. If that fails, the current one stays.
+    """
     _require_personal_mode()
     if not (paths.BROWSER_PROFILE / 'Default').is_dir():
         raise A.AttendanceAuthError('No local SSO profile; run monash attendance login on your computer')
-    return A.sign_in(interactive=False, timeout=max(1, min(float(timeout), 120)))
+    return A.sign_in(interactive=False, timeout=max(1, min(float(timeout), 120)), fresh=fresh)
 
 
 def maintain(force=False):

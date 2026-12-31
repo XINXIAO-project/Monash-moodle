@@ -1,5 +1,5 @@
 name: Feature request / 想要的功能
-description: Something you'd like Woban to do / 希望窝伴能做的事
+description: Something you'd like Anban to do / 希望安伴能做的事
 labels: [enhancement]
 body:
   - type: textarea

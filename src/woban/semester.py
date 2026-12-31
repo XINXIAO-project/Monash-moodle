@@ -9,11 +9,12 @@ imply official completion.
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .local_state import atomic_write
 from .paths import HOME, load_settings
+from .timestamps import parse_iso
 
 def semester_data(todo_data: dict, attendance_data: dict | None = None) -> dict:
     data = {
@@ -91,7 +92,7 @@ def _stamp(raw: str | None) -> datetime | None:
     if not isinstance(raw, str) or not raw:
         return None
     try:
-        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        stamp = parse_iso(raw)
         return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
     except (TypeError, ValueError):
         return None
@@ -128,18 +129,8 @@ def calendar_ics(data: dict, now: datetime | None = None) -> str:
 
 def write_calendar(data: dict, path: str | Path | None = None) -> Path:
     target = Path(path) if path else HOME / "semester.ics"
-    target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink():
         raise ValueError("不写入符号链接，避免覆盖其他文件")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(str(target), flags, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
-            out.write(calendar_ics(data))
-        try:
-            target.chmod(0o600)
-        except OSError:
-            pass  # Windows ACLs are controlled by the user's profile.
-    except BaseException:
-        raise
+    # 日历自带 CRLF。写好私有临时文件再替换，失败时保留上一份。
+    atomic_write(target, calendar_ics(data), newline="")
     return target

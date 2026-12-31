@@ -129,7 +129,8 @@ def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
 
     def call(self, method, params=None, timeout=15, session_id=None):
         seen["calls"].append((method, *(params or {}).values()))
-        return {"targetInfos": [{"type": "page", "targetId": "left over", "url": "https://monashuni.okta.com"}, {"type": "service_worker", "targetId": "w"}]}
+        return {"targetInfos": [{"type": "page", "targetId": "left over", "url": "https://monashuni.okta.com"}, {"type": "service_worker", "targetId": "w"}],
+                "targetId": "new page", "sessionId": "its session"}
     monkeypatch.setattr(browser_login, "BROWSER_PROFILE", profile)
     monkeypatch.setattr(browser_login, "find_browser", lambda: "/usr/bin/chrome")
     if os.name != "nt":
@@ -150,9 +151,16 @@ def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
                 return None
         monkeypatch.setattr(browser_login.subprocess, "Popen", FakePopen)
         monkeypatch.setattr(browser_login, "CDP", lambda url: seen.setdefault("ws", url) and type("FakeCDP", (), {"call": call})())
+
+    def opened():
+        return [c for c in seen["calls"] if c[0].startswith(("Page.", "Target.")) and c[0] != "Target.getTargets"]
     browser_login.Browser("https://learning.monash.edu/my/")
     assert browser_login.RESUME in seen["args"]                    # 不带它，Okta 的登录每次启动都会被浏览器删掉
-    assert seen["calls"][-2:] == [("Target.createTarget", "https://learning.monash.edu/my/"), ("Target.closeTarget", "left over")]
+    # 先关掉上次的页面、放好勾“保持登录”的脚本，再去登录页：它只在 okta.com 的页面上动，只碰那一个框
+    script = opened()[4][1]
+    assert opened() == [("Target.createTarget", "about:blank"), ("Target.closeTarget", "left over"), ("Target.attachToTarget", "new page", True), ("Page.enable",),
+                        ("Page.addScriptToEvaluateOnNewDocument", script), ("Page.navigate", "https://learning.monash.edu/my/")]
+    assert script.startswith("if (('.' + location.hostname).endsWith('.okta.com'))") and script.count("querySelector") == 1 and "name=rememberMe" in script
     assert f"--user-data-dir={profile}" in seen["args"]
     if os.name != "nt":
         # macOS / Linux：DevTools 走管道，不开端口，本机别的程序连不上登录窗口
@@ -161,22 +169,111 @@ def test_login_window_uses_its_own_private_profile(tmp_path, monkeypatch):
         assert profile.stat().st_mode & 0o777 == 0o700
     else:
         assert seen["ws"].startswith("ws://127.0.0.1:")
-    browser_login.Browser("about:blank", profile=tmp_path / "other")        # 别的目录不接着上次的来
+    seen["calls"].clear()
+    browser_login.Browser("about:blank", headless=True, profile=tmp_path / "other")        # 别的目录不接着上次的来
     assert f"--user-data-dir={tmp_path / 'other'}" in seen["args"] and browser_login.RESUME not in seen["args"]
+    assert opened()[-1] == ("Page.navigate", "about:blank") and not any("Script" in c[0] for c in opened())       # 没有人在看的，什么都不勾
+
+
+def test_configured_mac_browser_uses_the_app_executable(monkeypatch):
+    import shutil
+    app = "/Applications/Example Browser.app/Contents/MacOS/Example Browser"
+    alias = "/opt/bin/chrome"
+    original = os.path.realpath
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(shutil, "which", lambda command: alias if command == "chrome" else None)
+    monkeypatch.setattr(os.path, "realpath", lambda path: app if path == alias else original(path))
+    for configured in (alias, "chrome"):
+        monkeypatch.setattr(browser_login, "BROWSER", configured)
+        assert browser_login.find_browser() == app
+    monkeypatch.setattr(browser_login, "BROWSER", "my-wrapper")
+    assert browser_login.find_browser() == "my-wrapper"
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(browser_login, "BROWSER", alias)
+    assert browser_login.find_browser() == alias
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_failed_login_start_releases_connection_and_process(tmp_path, monkeypatch, running):
+    from unittest.mock import Mock
+    cdp, proc = Mock(), Mock()
+    proc.poll.return_value = None if running else 1
+
+    def start(self, exe, folder, flags):
+        self.cdp, self.proc = cdp, proc
+        raise browser_login.WebSocketClosed("启动时浏览器断开")
+
+    monkeypatch.setattr(browser_login, "find_browser", lambda: "browser")
+    monkeypatch.setattr(browser_login.Browser, "_start", start)
+    with pytest.raises(browser_login.LoginFailed, match="浏览器没能启动"):
+        browser_login.Browser("about:blank", profile=tmp_path)
+    cdp.close.assert_called_once_with()
+    assert proc.kill.call_count == int(running)
+    proc.wait.assert_called_once()
+
+
+def test_login_shutdown_reaps_a_stuck_browser():
+    import subprocess
+    from unittest.mock import Mock
+    b = object.__new__(browser_login.Browser)
+    b.resumes = False
+    b.cdp, b.proc = Mock(), Mock()
+    b.proc.poll.return_value = None
+    b.proc.wait.side_effect = [subprocess.TimeoutExpired("browser", 10), 0]
+    b.close()
+    b.cdp.close.assert_called_once_with()
+    b.proc.kill.assert_called_once_with()
+    assert b.proc.wait.call_count == 2
+
+
+@pytest.mark.parametrize("second_pipe", [False, True])
+def test_incomplete_pipe_setup_closes_every_open_descriptor(monkeypatch, second_pipe):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from woban import cdp
+    closed = []
+    pipe = Mock(side_effect=[(20, 21), (22, 23) if second_pipe else OSError("pipe")])
+    system = SimpleNamespace(path=os.path, pipe=pipe, close=closed.append, set_blocking=Mock(side_effect=OSError("nonblocking")))
+    monkeypatch.setattr(cdp, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(cdp, "os", system)
+    monkeypatch.setattr(cdp.subprocess, "Popen", Mock())
+    with pytest.raises(OSError):
+        cdp.PipeCDP(["browser"])
+    assert sorted(closed) == ([20, 21, 22, 23] if second_pipe else [20, 21])
+    cdp.subprocess.Popen.assert_not_called()
+
+
+def test_closing_a_pipe_twice_does_not_close_reused_descriptors(monkeypatch):
+    from types import SimpleNamespace
+    from woban import cdp
+    closed = []
+    monkeypatch.setattr(cdp, "os", SimpleNamespace(close=closed.append))
+    channel = object.__new__(cdp.PipeCDP)
+    channel._to_child, channel._from_child = 20, 21
+    channel.close()
+    channel.close()
+    assert closed == [20, 21]
 
 
 def _real_chromium():
     import glob
     import shutil
     found = glob.glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome")
-    return found[0] if found else shutil.which("chromium") or shutil.which("google-chrome")
+    exe = found[0] if found else shutil.which("chromium") or shutil.which("google-chrome")
+    return browser_login.find_browser() if not exe and sys.platform == "darwin" else exe
 
 
 @pytest.mark.skipif(os.name == "nt" or not _real_chromium(), reason="要一个真的 Chromium")
 def test_pipe_cdp_talks_to_a_real_browser_without_opening_a_port(tmp_path):
     from woban.cdp import PipeCDP
     # CI 上的 google-chrome 偶尔启动很慢（第一次运行、找钥匙串），30 秒不够，多给点时间，能跳过的都跳过
-    c = PipeCDP([_real_chromium(), "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+    exe = _real_chromium()
+    if sys.platform == "darwin":
+        # 通过软链接启动，Chrome 可能先应答版本号，随后在子进程启动时退出。
+        link = tmp_path / "chrome-link"
+        link.symlink_to(os.path.abspath(exe))
+        exe = str(link)
+    c = PipeCDP([exe, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
                  f"--user-data-dir={tmp_path}", "--no-first-run", "--no-default-browser-check",
                  "--use-mock-keychain", "--password-store=basic",
                  "--remote-debugging-pipe", "about:blank"])
@@ -400,10 +497,9 @@ def test_update_check_sends_only_a_versioned_user_agent(monkeypatch):
 
 # ---------------------------------------------------------------- 供应链
 
-def test_one_runtime_dependency_and_heavy_media_is_optional():
+def test_one_runtime_dependency_and_heavy_media_is_optional(project_metadata):
     # 核心只依赖 pypdf；录播、Gmail、考勤要用才装，不能悄悄变成必装
-    tomllib = pytest.importorskip("tomllib")
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    project = project_metadata
     assert project["dependencies"] == ["pypdf>=6.21.4", "tzdata; sys_platform == 'win32'", "rubicon-objc>=0.5,<1; sys_platform == 'darwin'",
                                        "jeepney>=0.8,<1; sys_platform == 'linux'"]
     assert set(project["optional-dependencies"]) == {"media", "gmail", "attendance"}

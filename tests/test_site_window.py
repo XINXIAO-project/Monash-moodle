@@ -1,4 +1,4 @@
-"""从窝伴点开的学校网页：开在窝伴自己的窗口里，登录从窝伴这边带过去。登录和网站都是编的。"""
+"""从安伴点开的学校网页：开在安伴自己的窗口里，登录从安伴这边带过去。登录和网站都是编的。"""
 import json
 import os
 import subprocess
@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from woban import attendance, attendance_auto, attendance_http, attendance_session, browser_login as B, moodlelib, ontrack, paths, site_window as W
+from woban import attendance, attendance_auto, attendance_http, attendance_session, browser_login as B, jobs, moodlelib, ontrack, paths, site_window as W
 
 MOODLE, SITE = moodlelib.BASE_URL, "https://ontrack.infotech.monash.edu"
 prepare = W.prepare                         # conftest 把它换成了空的，免得别的测试真的去开浏览器
@@ -93,7 +93,7 @@ def test_the_sign_in_is_put_in_once_and_the_window_has_no_debugging_port(home):
 
 
 def test_a_newer_sign_in_goes_into_the_next_window(home):
-    """开着的窗口里换不了登录。窝伴重新登录过以后，另开一个窗口，原来那个不去动它。"""
+    """开着的窗口里换不了登录。安伴重新登录过以后，另开一个窗口，原来那个不去动它。"""
     page = f"{MOODLE}/my/"
     W.open_page(page)
     home.busy.add("pages-1")
@@ -235,49 +235,99 @@ def test_a_session_sign_in_survives_closing_the_login_window(real, tmp_path):
         b.close()
         b = real(profile=profile)
         assert [c["name"] for c in b.all_cookies()] == (["idx"] if stays else [])
-        for _ in range(100):                                                                    # 上次的页面不会越积越多（关掉要一小会儿）
-            if len(b.page_urls()) == 1:
+        # 旧标签关闭后，新标签的网址可能还没从空字符串变成 about:blank。
+        for _ in range(100):
+            urls = b.page_urls()
+            if urls == ["about:blank"]:
                 break
             time.sleep(0.05)
-        assert b.page_urls() == ["about:blank"]
+        assert urls == ["about:blank"]
         b.close()
 
 
-def test_keep_me_signed_in_is_ticked_until_the_user_unticks_it(real):
+@pytest.fixture
+def site(monkeypatch):
+    """这台电脑上的一个网页，当成学校的登录页。site(html) 返回它的网址。"""
     import http.server
     import threading
+    monkeypatch.setattr(B, "OKTA", "127.0.0.1")
+    servers = []
 
-    class Page(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            self.wfile.write(b"<form><input type=password><input type=checkbox name=rememberMe><input type=checkbox name=other></form>")
+    def serve(html):
+        class Page(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(html.encode())
 
-        def log_message(self, *a):
-            pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    b = real(f"http://127.0.0.1:{server.server_port}/")
-    try:
-        ticked = "[...document.querySelectorAll('[type=checkbox]')].map(x => x.checked)"
-        for _ in range(50):
-            if b.run("127.0.0.1", ticked):
-                break
-            time.sleep(0.1)
-        assert b.run("127.0.0.1", ticked) == [False, False] and b.run("okta.com", ticked) is None
-        for _ in range(3):
-            b.run("127.0.0.1", B.REMEMBER)
-            assert b.run("127.0.0.1", ticked) == [True, False]
-        b.run("127.0.0.1", "document.querySelector('[name=rememberMe]').click()")               # 用户自己取消
-        b.run("127.0.0.1", B.REMEMBER)
-        assert b.run("127.0.0.1", ticked) == [False, False]
-        b.run("127.0.0.1", "document.querySelector('form').innerHTML = document.querySelector('form').innerHTML")        # 登录页换到下一步，框重新画了
-        b.run("127.0.0.1", B.REMEMBER)
-        assert b.run("127.0.0.1", ticked) == [False, False]
-    finally:
-        b.close()
+            def log_message(self, *a):
+                pass
+        servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page))
+        threading.Thread(target=servers[-1].serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{servers[-1].server_port}/"
+    yield serve
+    for server in servers:
         server.shutdown()
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_keep_me_signed_in_is_ticked_until_the_user_unticks_it(real, site, watched):
+    page = site("<form><input type=password><input type=checkbox name=rememberMe><input type=checkbox name=other></form>")
+    b, ticked = real(), "[...document.querySelectorAll('[type=checkbox]')].map(x => x.checked)"
+    if watched:                                                                                 # 给用户看的窗口：不用等谁来看一眼
+        b.watch()
+    b.go(page)
+    for _ in range(50):
+        if b.run("127.0.0.1", ticked):
+            break
+        time.sleep(0.1)
+    assert b.run("127.0.0.1", ticked) == [watched, False] and b.run("okta.com", ticked) is None
+    for _ in range(3):
+        b.remember()
+        assert b.run("127.0.0.1", ticked) == [True, False]
+    b.run("127.0.0.1", "document.querySelector('[name=rememberMe]').click()")                   # 用户自己取消
+    b.remember()
+    assert b.run("127.0.0.1", ticked) == [False, False]
+    b.run("127.0.0.1", "document.querySelector('form').innerHTML = document.querySelector('form').innerHTML")            # 登录页换到下一步，框重新画了
+    b.remember()
+    assert b.run("127.0.0.1", ticked) == [False, False]
+
+
+# 和学校的登录页一样：框过一会儿才出来，用户名是浏览器填好的，马上就交上去了。交的是页面自己记着的，不是框看上去的样子
+SIGN_IN = """<body><script>
+const show = (html, then) => setTimeout(() => { document.body.innerHTML = html; then() }, 300);
+show('<input name=identifier value="made up"><input type=checkbox name=rememberMe>', () => {
+  let kept = false;
+  document.querySelector('[name=rememberMe]').addEventListener('change', e => { kept = e.target.checked });
+  show('<input type=password>', () => { document.title = 'sent ' + kept });
+});</script>"""
+
+
+def test_keep_me_signed_in_is_ticked_before_the_form_is_sent(real, site, monkeypatch, tmp_path):
+    """没勾着交上去，学校就不会记住这台电脑，下次登录又要 Okta Verify。"""
+    class Unseen(B.Browser):                                                                    # 给用户看的那种窗口，只是不显示出来
+        def _start(self, exe, folder, flags):
+            super()._start(exe, folder, ["--headless=new", *flags])
+
+        def show(self):
+            pass
+    real().close()                                                                              # 这台电脑的浏览器起不来的话，在这里跳过
+    monkeypatch.setattr(B, "Browser", Unseen)
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    assert B.visit(site(SIGN_IN), lambda b, urls: b.run("127.0.0.1", "document.title") or None, lambda title: title,
+                   interactive=True, timeout=60, log=lambda *_: None) == "sent true"
+
+
+def test_forgetting_one_site_leaves_the_others_alone(real):
+    """提前换一份新的登录之前，先把那个网站的旧登录从窗口里拿掉。Okta 的要留着，不然就要用户本人登录了。"""
+    b = real()
+    b.cdp.call("Storage.setCookies", {"cookies": [
+        {"name": "app", "value": "made up", "url": "https://classes.example.edu/"}, {"name": "wide", "value": "made up", "domain": ".classes.example.edu", "path": "/student"},
+        {"name": "app", "value": "made up", "url": "https://other-classes.example.edu/"}, {"name": "idx", "value": "made up", "url": "https://okta.example.edu/"}]})
+    assert len(b.all_cookies()) == 4
+    b.forget("classes.example.edu")
+    assert sorted(c["domain"] for c in b.all_cookies()) == ["okta.example.edu", "other-classes.example.edu"]
 
 
 def test_the_sign_in_really_gets_into_the_window(real, monkeypatch, tmp_path):

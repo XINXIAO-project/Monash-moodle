@@ -17,7 +17,7 @@ def test_the_tool_catalog_only_changes_on_purpose():
                 for t in M.tool_list() if t["name"] not in ("search_moodle_activities", "start_school_service_setup", "export_ed_lessons", "get_unit_context_pack")]
     blob = json.dumps(original, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     assert len(original) == 17
-    assert hashlib.sha256(blob.encode()).hexdigest() == "6a225ff15f6422cb520bed347a2adbd75b224494178c952cd62cc3d8684389ce"
+    assert hashlib.sha256(blob.encode()).hexdigest() == "9831a7f1125853090ef21fcdc019b1576b0134a6b6d245d0a60e052a5e704f1e"
 
 
 def test_panel_resource_is_packaged_self_contained_and_safe():

@@ -105,8 +105,7 @@ def blocks(lines: list[str], image=None, pdf_links: bool = False) -> str:
                 i += 1
             out.append("<pre><code>" + html.escape("\n".join(body)) + "</code></pre>")
             i += 1
-        elif re.match(r"^ {0,3}#{1,6}\s", line):
-            h = re.match(r"^\s*(#{1,6})\s+(.*?)(?:\s+#+)?$", line)
+        elif h := re.match(r"^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?$", line):
             out.append(f"<h{len(h[1])}>{fmt(h[2])}</h{len(h[1])}>")
             i += 1
         elif re.fullmatch(r"\s*(?:\*\s*){3,}|\s*(?:-\s*){3,}|\s*(?:_\s*){3,}", line):
@@ -118,12 +117,10 @@ def blocks(lines: list[str], image=None, pdf_links: bool = False) -> str:
                 body.append(re.sub(r"^\s*> ?", "", lines[i]))
                 i += 1
             out.append("<blockquote>" + blocks(body, image, pdf_links) + "</blockquote>")
-        elif LIST.match(line):
-            first = LIST.match(line)
+        elif first := LIST.match(line):
             indent, ordered = len(first[1]), first[2][0].isdigit()
             tag = "ol" if ordered else "ul"
-            number = int(re.match(r"\d+", first[2])[0]) if ordered else 1
-            start = f' start="{number}"' if ordered else ""
+            start = f' start="{int(first[2][:-1])}"' if ordered else ""
             out.append(f"<{tag}{start}>")
             while i < len(lines):
                 m = LIST.match(lines[i])

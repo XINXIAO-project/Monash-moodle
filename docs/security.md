@@ -1,10 +1,10 @@
 # Security design
 
-This page describes Woban 1.0.0: what it protects, how, and which test checks it. Names of functions
+This page describes the protections in version 1.0.6 and the tests that check them. Names of functions
 are given instead of line numbers, and `tests/test_our_own.py` fails when a test named here no longer
 exists. To report a problem, see [SECURITY.md](../SECURITY.md).
 
-Woban runs on the student's own computer. It holds sign-ins for Moodle and Ed and, if they are
+Anban runs on the student's own computer. It holds sign-ins for Moodle and Ed and, if they are
 connected, for Gmail, Google Drive, OnTrack and the attendance portal. It also keeps course files and
 a copy of Ed posts. What is read, where it goes and how to delete it is in the
 [privacy policy](../PRIVACY.md).
@@ -46,32 +46,40 @@ Tests in `tests/test_security.py`: `test_cookie_goes_to_moodle_but_not_to_the_cl
 ## 2. The sign-in window
 
 - It is a browser window with a profile of its own (`BROWSER_PROFILE`). The student's usual browser and
-  its cookies are never opened. Passwords are typed into the university's page, and Woban does not see them.
+  its cookies are never opened. Passwords are typed into the university's page, and Anban does not see them.
 - Moodle, OnTrack and attendance share this window ([ADR 0012](adr/0012-one-sign-in.md)), and each gets
   only its own cookies. For Moodle these are the ones it needs (`browser_login.KEEP`).
   `_domain_matches` compares whole parts of the name, so `learning.monash.edu.evil.example` does not match.
-- Okta's sign-in stays in the window's folder, where the browser keeps it. Woban does not read or copy
+- Okta's sign-in stays in the window's folder, where the browser keeps it. Anban does not read or copy
   it, and cannot make it last longer than the university allows. No password is stored and no Okta
-  Verify prompt is answered. Woban ticks **Keep me signed in**, tells the student, and does not tick it
-  again once it is unticked.
+  Verify prompt is answered. Anban ticks **Keep me signed in**, tells the student, and does not tick it
+  again once it is unticked. The script that does this is put into the sign-in window only, runs only on
+  `okta.com` and touches only this box.
 - On macOS and Linux the window is controlled through a pipe, which other programs cannot reach. On
-  Windows this needs a port, see [What remains](#what-remains).
+  macOS, browser links that point into an application bundle are resolved before launch. On Windows
+  this needs a port, see [What remains](#what-remains). If launch fails, Anban closes the connection
+  and waits for the browser process to exit.
 
 University pages that the student opens from the pet get a window with another folder (`site_window.py`):
 
-- Woban puts in its own sign-ins for Moodle and, if they are connected, OnTrack and attendance. Each
+- Anban puts in its own sign-ins for Moodle and, if they are connected, OnTrack and attendance. Each
   cookie is for exactly one host, over HTTPS only, and hidden from scripts.
 - Only `https` addresses on exactly these hosts open there. All others open in the usual browser.
-- The window the student sees has no debugging port or pipe, so no program can control it, Woban included.
+- The window the student sees has no debugging port or pipe, so no program can control it, Anban included.
 - A note in the folder (`woban.json`) says which sign-ins were put in. It holds fingerprints, not cookies.
 - Disconnecting a service takes its sign-in out again. Choosing the usual browser in Settings deletes the folder.
 
 Tests in `tests/test_security.py`: `test_login_window_uses_its_own_private_profile`,
-`test_login_window_keeps_only_moodle_cookies`,
+`test_login_window_keeps_only_moodle_cookies`, `test_configured_mac_browser_uses_the_app_executable`,
+`test_failed_login_start_releases_connection_and_process`, `test_login_shutdown_reaps_a_stuck_browser`,
+`test_incomplete_pipe_setup_closes_every_open_descriptor`,
+`test_closing_a_pipe_twice_does_not_close_reused_descriptors`,
 `test_pipe_cdp_talks_to_a_real_browser_without_opening_a_port` (skipped without a Chromium browser),
 `test_closing_the_login_window_is_a_clear_failure`. In `tests/test_site_window.py`:
-`test_a_session_sign_in_survives_closing_the_login_window` and
-`test_keep_me_signed_in_is_ticked_until_the_user_unticks_it` (both with a real browser),
+`test_a_session_sign_in_survives_closing_the_login_window`,
+`test_keep_me_signed_in_is_ticked_until_the_user_unticks_it`,
+`test_keep_me_signed_in_is_ticked_before_the_form_is_sent` and
+`test_forgetting_one_site_leaves_the_others_alone` (all with a real browser),
 `test_only_the_sites_own_sign_ins_are_taken`, `test_which_addresses_open_there`,
 `test_the_sign_in_is_put_in_once_and_the_window_has_no_debugging_port`,
 `test_a_disconnected_site_is_taken_out_again`, `test_nothing_is_kept_when_the_window_is_not_used`. Also
@@ -83,18 +91,33 @@ Tests in `tests/test_security.py`: `test_login_window_uses_its_own_private_profi
 
 - All sign-ins are in one folder (`paths.SECRETS_DIR`), away from the course files. `write_secret` writes
   to a temporary file that only the user can read (0600) and then swaps it in, so a crash cannot leave
-  half a file. The folder and Woban's home folder are 0700.
+  half a file. The folder and Anban's home folder are 0700.
 - Windows ignores these modes. There the files are as private as `%LOCALAPPDATA%`, which belongs to the user.
 - Mail is not written to disk unless the student asks for a copy on the command line.
+- Named profile selection and cleanup check profile and session directories for symbolic links and Windows junctions. The profile list omits linked profiles and skips linked directories when counting bytes. Profile removal stops if a session is active or the session list changes during confirmation. Uninstall rechecks profiles and sign-in directories while waiting for windows to close, before revoking tokens or deleting local files.
+- Calendar export refuses a symbolic link as the destination. It writes a private temporary file and replaces the destination only after a successful write.
+- Disabling Ed stops sync and account checks even if a token is still present. It hides Ed items from To do and excludes Ed from attendance lookups. The saved token and local library stay on the computer.
 
 Tests: `tests/test_security.py::test_write_secret_is_owner_only_and_atomic`,
 `tests/test_security.py::test_all_three_secrets_live_in_the_secrets_dir`,
 `tests/test_shared_core.py::test_cookie_save_leaves_no_tmp`,
-`tests/test_desk_services.py::test_mail_is_only_ever_in_memory`.
+`tests/test_desk_services.py::test_mail_is_only_ever_in_memory`,
+`tests/test_profiles.py::test_profile_directory_links_are_excluded_before_confirmation`,
+`tests/test_profiles.py::test_profile_remove_rechecks_sessions_after_confirmation`,
+`tests/test_profiles.py::test_profile_remove_keeps_active_session`,
+`tests/test_profiles.py::test_profile_remove_rejects_symlink_to_default`,
+`tests/test_uninstall.py::test_new_window_during_uninstall_is_detected_before_revocation`,
+`tests/test_uninstall.py::test_uninstall_includes_profiles_created_while_waiting`,
+`tests/test_semester.py::test_ics_does_not_follow_symlink` (requires permission to create symbolic links),
+`tests/test_semester.py::test_ics_failed_generation_preserves_previous_calendar`,
+`tests/test_semester.py::test_ics_replaces_only_its_own_file`,
+`tests/test_without_ed.py::test_disabled_ed_with_a_saved_token_skips_sync_and_checks`,
+`tests/test_desk.py::test_turning_off_ed_hides_the_current_list_and_late_replies` and
+`tests/test_attendance_codes.py::test_disabled_ed_is_skipped_even_if_an_old_mirror_is_present`.
 
 ## 4. Reading only, and asking before the rest
 
-- Nothing in Woban submits an assignment, attempts a quiz or posts on Ed ([ADR 0002](adr/0002-read-only-public-package.md)).
+- Nothing in Anban submits an assignment, attempts a quiz or posts on Ed ([ADR 0002](adr/0002-read-only-public-package.md)).
   Every Moodle call is a reading one or keeps the session alive. Two requests use POST: asking Moodle
   for the address of the student's calendar, and renewing the Ed token.
 - Sending mail, changing labels, checking in and OnTrack changes take two steps
@@ -225,7 +248,7 @@ Tests: `tests/test_remote.py::test_remote_rejects_bad_hosts_origins_bodies_and_b
 `tests/test_security_actions.py::test_remote_ontrack_oauth_scopes_and_single_client_revocation`,
 `tests/test_security_actions.py::test_remote_proxy_exposes_no_files_library_doctor_or_secrets`.
 
-## 10. The Google sign-in that comes with Woban
+## 10. The Google sign-in that comes with Anban
 
 `src/woban/google_client.json` names our app to Google. An app on a user's computer cannot keep such a
 file secret, and Google does not treat it as one. It opens nobody's account: a token only exists after
@@ -241,13 +264,13 @@ Tests: `tests/test_student_tools.py::test_bundled_google_app_is_a_desktop_client
 
 - **Windows, during sign-in:** the window is controlled through a random port on `127.0.0.1`. While it is
   open, another program on the same computer could connect to it. The same goes for the second or two in
-  which Woban signs in again in the background or puts a sign-in into the window for university pages.
+  which Anban signs in again in the background or puts a sign-in into the window for university pages.
 - **The two browser folders:** they hold working sign-ins, like the folder of any browser. The browser
   encrypts them for the student's account on the computer, but programs that run as the student can use them.
 - **Windows, secrets:** they rely on the permissions of the user's folder.
 - **PDF size:** a PDF is read whatever its size, because slides with pictures are often over 30 MB. Course
   files come from teachers, so the risk is small.
-- **AI apps decide what they show.** Woban cannot see whether an app really showed the preview before it
+- **AI apps decide what they show.** Anban cannot see whether an app really showed the preview before it
   passed on the student's yes. That is why these tools are off until connected, and why graded work can
   never be handed in through them.
 - **Not signed:** the installers and updates. Windows and macOS warn about this.
@@ -257,6 +280,7 @@ Tests: `tests/test_student_tools.py::test_bundled_google_app_is_a_desktop_client
 
 ```sh
 uv run pytest -q
+uv run --with mypy==2.4.1 python scripts/mypy_ratchet.py
 uvx ruff@0.6.9 check src tests scripts
 grep -nE "HTTPServer|\.listen\(" src/woban/*.py            # who can open a port
 grep -n "add_unredirected_header" src/woban/*.py           # where sign-ins are added to a request

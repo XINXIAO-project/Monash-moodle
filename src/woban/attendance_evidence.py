@@ -165,7 +165,7 @@ def _refresh_ed(courses, coverage):
 
     if not load_settings().get("use_ed", True) or not jobs.have_ed_token():
         return
-    con = sqlite3.connect(f"file:{ED_DB.as_posix()}?mode=ro", uri=True)
+    con = sqlite3.connect(ED_DB.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         wanted = {code for codes in courses.values() for code in codes}
         ids = [i for i, code, name in con.execute("SELECT id, code, name FROM courses WHERE tracked=1") if wanted & set(units.codes(f"{code} {name}"))]
@@ -184,13 +184,16 @@ def _refresh_ed(courses, coverage):
 
 def _ed(courses, coverage):
     """Ed 帖子、老师的回复和附件。"""
+    if not load_settings().get("use_ed", True):
+        coverage["ed"] = "Disabled"
+        return []
     if not ED_DB.exists():
         coverage["ed"] = "No Ed mirror"
         return []
     sources = []
     try:
         _refresh_ed(courses, coverage)
-        con = sqlite3.connect(f"file:{ED_DB.as_posix()}?mode=ro", uri=True)
+        con = sqlite3.connect(ED_DB.resolve().as_uri() + "?mode=ro", uri=True)
     except sqlite3.Error as e:
         coverage["ed"] = type(e).__name__
         return []
@@ -228,7 +231,8 @@ def _moodle_pages(course, moodle_id):
     from .moodlelib import MoodleAuthError, MoodleClient, MoodleError
     from .syncer import clean, plan_layout
 
-    client, found, pages = MoodleClient(), [], {}
+    client, found = MoodleClient(), []
+    pages: dict[str, set[str]] = {}
     for post in features.forum_search(client, "attendance", moodle_id, 20):
         found.append({"course": course, "title": post["subject"], "url": post["url"], "kind": "moodle", "text": f"{course}\n{post['subject']}\n{post['text']}"})
     state = client.course_state(moodle_id)
@@ -246,8 +250,9 @@ def _moodle_pages(course, moodle_id):
             continue
         if ABOUT.search(text):
             title = min(titles, key=lambda x: not WEEK.match(x))
+            week = WEEK.match(title) if len(titles) == 1 else None
             found.append({"course": course, "title": title, "url": client.abs(url), "kind": "moodle", "text": f"{course}\n{text}",
-                          "week": int(WEEK.match(title)[1]) if len(titles) == 1 and WEEK.match(title) else None})
+                          "week": int(week[1]) if week else None})
     return found
 
 
@@ -272,7 +277,7 @@ def _moodle(courses, every, coverage):
     dbfile = DATA_DIR / "moodle.db"
     if not dbfile.exists():
         return sources
-    con = sqlite3.connect(f"file:{dbfile.as_posix()}?mode=ro", uri=True)
+    con = sqlite3.connect(dbfile.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         con.create_function("about", 1, lambda text: bool(ABOUT.search(text or "")))
         for course, codes in courses.items():
@@ -342,7 +347,7 @@ def weekly(sources, row, codes):
              for day, at, code, room, kind in by_weekday(s["text"], codes)
              if (day, at) == want and not (mine and (said := {x.lower() for x in TYPE.findall(kind)}) and not mine & said)]
     newest = max((f[0] for f in found), default=None)
-    out = {}
+    out: dict[str, dict[str, str]] = {}
     for week, s, code, note in found:
         if week == newest:
             out.setdefault(code, {"code": code, "confidence": "review", "context": "No date is given there, only the week and weekday; the student has to check that it is this week",
@@ -352,7 +357,8 @@ def weekly(sources, row, codes):
 
 def places(sources, course):
     """说到签到码、但没能认出来的地方（码在图片里，或者没写是哪天的课）。每种来源先给一个，最多三个。"""
-    by, seen = {}, set()
+    by: dict[str, list[dict[str, str]]] = {}
+    seen: set[str] = set()
     for s in sources:
         if s["course"] == course.upper() and s["url"] not in seen and SAYS.search(" ".join(s["text"].split())):         # 标题写考勤、正文写码的也算
             seen.add(s["url"])

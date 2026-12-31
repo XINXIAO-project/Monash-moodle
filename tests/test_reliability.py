@@ -58,6 +58,40 @@ def test_form_posts_are_not_replayed_and_get_retries_are_bounded(monkeypatch):
     assert len(calls) == 4
 
 
+def test_moodle_retry_limit_includes_network_errors(monkeypatch):
+    client = ML.MoodleClient(jar={}, persist=False)
+    outcomes = iter([OSError(), ML.Response(503, "", {"Retry-After": "3"}), TimeoutError()])
+
+    def request(*args, **kwargs):
+        result = next(outcomes)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    waits = []
+    monkeypatch.setattr(client, "_request_once", request)
+    monkeypatch.setattr(ML.time, "sleep", waits.append)
+    with pytest.raises(TimeoutError):
+        client.get("/read")
+    assert waits == [1, 3]
+
+
+@pytest.mark.parametrize("operation", ["get", "post", "resolve", "download", "call"])
+def test_moodle_redirect_checks_login_before_following(operation, monkeypatch, tmp_path):
+    client = ML.MoodleClient(jar={}, persist=False)
+    client._sesskey = "synthetic"
+    responses = iter([ML.Response(303, "", {}, location=ML.BASE_URL + "/login/index.php")])
+    monkeypatch.setattr(client, "_request", lambda *a, **kw: next(responses))
+    with pytest.raises(ML.MoodleAuthError):
+        if operation == "download":
+            client.download("/file", tmp_path / "output")
+        elif operation == "call":
+            client.time_remaining()
+        else:
+            getattr(client, operation)("/read")
+    assert not (tmp_path / "output").exists()
+
+
 def indexed(tmp_path, monkeypatch):
     p = tmp_path / "FIT0000" / "a.md"
     p.parent.mkdir()
@@ -295,6 +329,83 @@ def test_recovery_disabled_in_materials_or_by_setting(monkeypatch):
     assert SR.start(lambda _: None) is False
 
 
+def test_mcp_login_retry_clears_previous_result_and_error(monkeypatch):
+    from woban import browser_login
+
+    started = []
+    monkeypatch.setattr(M, "_login", {"running": False, "error": "old", "result": {"time_remaining": 42}})
+    monkeypatch.setattr(browser_login, "session_ok", lambda: False)
+    monkeypatch.setattr(M, "threading", SimpleNamespace(
+        Thread=lambda **kwargs: SimpleNamespace(start=lambda: started.append(kwargs["target"]))))
+    M.t_login({})
+    assert M._login == {"running": True, "error": None, "result": None}
+    M.t_login({})
+    assert started == [M._run_login]
+
+
+def test_invalid_cached_timestamp_expires_instead_of_aborting_sync():
+    from woban.timestamps import stamp
+
+    for value in (None, "", 123, ["bad"], "bad"):
+        assert stamp(value) == 0.0
+    assert stamp("2025-01-01T00:00:00.1Z") == 1735689600.1
+
+
+@pytest.mark.parametrize("previous", [{}, {"sync_state": "complete", "errors": {}, "last_sync": "previous"}])
+def test_busy_sync_never_reports_a_new_success_or_overwrites_status(previous, monkeypatch, tmp_path, capsys):
+    from woban import cli, desk
+
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(jobs, "LOCK_FILE", tmp_path / "sync.lock")
+    monkeypatch.setattr(desk, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(desk, "SYNC_LOG", tmp_path / "sync.log")
+    if previous:
+        jobs.write_status(previous)
+    messages = []
+    monkeypatch.setattr(M, "log", messages.append)
+    with jobs.sync_lock():
+        cli.cmd_sync(cli.build_parser().parse_args(["sync"]))
+        output = capsys.readouterr().out
+        assert "另一个同步正在进行" in output and "同步完成" not in output
+        M._safe_sync()
+        assert len(messages) == 1 and "另一个同步正在进行" in messages[0]
+        # 即使事先没发现占用，拿锁失败时也不能截断另一个进程的进度。
+        desk.SYNC_LOG.write_text("in progress", encoding="utf-8")
+        monkeypatch.setattr(jobs, "syncing", lambda: False)
+        assert desk.sync() == desk.BUSY
+        assert desk.SYNC_LOG.read_text(encoding="utf-8") == "in progress"
+    assert jobs.read_status() == previous
+    assert jobs.STATUS_FILE.exists() == bool(previous)
+
+
+def test_desk_opens_log_under_lock_and_releases_it_on_error(monkeypatch, tmp_path):
+    from woban import desk
+
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(jobs, "LOCK_FILE", tmp_path / "sync.lock")
+    monkeypatch.setattr(desk, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(desk, "SYNC_LOG", tmp_path / "missing" / "sync.log")
+    with pytest.raises(FileNotFoundError):
+        desk.sync()
+    assert not jobs.syncing()
+
+    monkeypatch.setattr(desk, "SYNC_LOG", tmp_path / "sync.log")
+    monkeypatch.setattr(jobs, "load_settings", lambda: {"use_ed": False})
+    monkeypatch.setattr(jobs, "keep_pages", lambda: False)
+    monkeypatch.setattr(jobs, "db_connect", lambda: sqlite3.connect(":memory:"))
+    monkeypatch.setattr(CI, "index", lambda con: {"failed": 0})
+
+    def sync(log, *, quick, **kw):
+        assert quick and jobs.syncing()
+        log("progress", 1)
+        return {"errors": 0}
+
+    monkeypatch.setattr(jobs, "sync_moodle", sync)
+    assert desk.sync("quick") == 0
+    assert desk.SYNC_LOG.read_text(encoding="utf-8").splitlines() == ["progress 1", "更新全文索引"]
+    assert not jobs.syncing()
+
+
 def test_partial_sync_keeps_last_complete_and_targeted_retry(monkeypatch, tmp_path):
     monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
     monkeypatch.setattr(jobs, "_lock", lambda: True)
@@ -315,6 +426,29 @@ def test_partial_sync_keeps_last_complete_and_targeted_retry(monkeypatch, tmp_pa
     st = jobs.sync_all(log=lambda _: None, retry_failed=True)
     assert calls == [{"retry_failures": [{"thread_id": 7, "course_id": 1}]}]
     assert st["sync_state"] == "complete"
+
+
+def test_failed_web_notes_release_database_before_indexing(tmp_path, monkeypatch):
+    from woban import webnotes
+
+    closed = []
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(jobs, "LOCK_FILE", tmp_path / "sync.lock")
+    monkeypatch.setattr(jobs, "load_settings", lambda: {"use_ed": False})
+    monkeypatch.setattr(jobs, "keep_pages", lambda: True)
+    monkeypatch.setattr(jobs, "sync_moodle", lambda *a, **kw: {"errors": 0})
+    handles = iter(SimpleNamespace(close=lambda n=i: closed.append(n)) for i in range(2))
+    monkeypatch.setattr(jobs, "db_connect", lambda: next(handles))
+
+    def fail(*args):
+        raise OSError("offline")
+
+    monkeypatch.setattr(webnotes, "sync", fail)
+    monkeypatch.setattr(CI, "index", lambda con: {"closed_before_index": list(closed)})
+    status = jobs.sync_all(log=lambda _: None)
+    assert status["sync_state"] == "partial" and "web_notes" in status["errors"]
+    assert status["index"]["closed_before_index"] == [0]
+    assert closed == [0, 1]
 
 
 def test_selective_moodle_retry_never_prunes_other_activities(tmp_path, monkeypatch):
@@ -385,6 +519,10 @@ def test_staff_reply_change_summary_excludes_student_replies(tmp_path, monkeypat
     items = changes.recent("2000-01-01T00:00:00Z")
     assert len(items) == 1 and items[0]["kind"] == "staff_reply_changed"
     conn.close()
+    monkeypatch.setattr(changes, "load_settings", lambda: {"use_ed": False})
+    assert changes.recent("2000-01-01T00:00:00Z") == []
+    monkeypatch.setattr(changes, "load_settings", lambda: {"use_ed": True})
+    assert changes.recent("2000-01-01T00:00:00Z") == items
 
 
 def test_empty_text_update_removes_old_search_results(tmp_path, monkeypatch):

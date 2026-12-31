@@ -1,10 +1,10 @@
 """在真的桌面上把桌宠走一遍，并截图。发布前在三个系统上由 .github/workflows/desktop.yml 运行，数据全是编的。
 
-    用装好的那份窝伴自己的 Python 运行：python desktop_check.py <放截图的文件夹> first     刚装好时自己打开的桌宠和引导窗口
+    用装好的那份安伴自己的 Python 运行：python desktop_check.py <放截图的文件夹> first     刚装好时自己打开的桌宠和引导窗口
                                           python desktop_check.py <放截图的文件夹> look      桌宠、卡片、图标、最小化、通知
                                           python desktop_check.py <放截图的文件夹> start     开机启动：照系统登录后的做法启动它
                                           python desktop_check.py <放截图的文件夹> update    从一个编出来的新版本更新自己
-                                          python desktop_check.py <放截图的文件夹> leave     卸载以前：记下哪些地方放过东西
+                                          python desktop_check.py <放截图的文件夹> leave     旧名字的图标自己换名字；卸载以前：记下哪些地方放过东西
 会放图标、发通知、换掉装着的程序，所以只在用完就扔的电脑或者隔离的目录里跑。
 """
 from __future__ import annotations
@@ -302,7 +302,9 @@ def pretend_to_be_github() -> None:
             return (folder / "source.zip").open("rb")
         raise urllib.error.URLError("isolated")
     urllib.request.urlopen = urlopen
-    if sys.orig_argv[1:3] == ["-m", "woban.pet"]:
+    # .pth 加载时 argv 是 ["-m", *参数]，orig_argv 则以 ["-m", 模块名, *参数] 结尾。
+    # 从末尾找模块名，兼容 pet.launch 加在 -m 前的 -X utf8，也不会把别的程序的参数当成模块。
+    if sys.argv[:1] == ["-m"] and sys.orig_argv[-len(sys.argv)] == "woban.pet":
         threading.Thread(target=press_update, args=(folder,), daemon=True).start()
 
 
@@ -355,16 +357,32 @@ def update() -> int:
 
 # ---------------------------------------------------------------- 卸载以前
 
+def called(path: Path) -> str:
+    """用户看到的名字：Linux 写在文件里面，别的就是文件名。"""
+    return path.read_text(encoding="utf-8").split("\nName=")[1].splitlines()[0] if path.suffix == ".desktop" else path.stem
+
+
 def leave() -> int:
-    """让它像平时用着的样子：桌宠开着，开机启动也打开了。放过东西的地方写进 places.txt，双击卸载以后一处都不该剩。"""
+    """让它像平时用着的样子：桌宠开着，开机启动也打开了。放过东西的地方写进 places.txt，双击卸载以后一处都不该剩。
+
+    图标和启动项先放成 1.0.5 以前的样子，那时候叫窝伴：桌宠打开时要自己换成现在的名字。
+    """
+    from unittest.mock import patch
     from woban import paths, pet, shortcut, startup
-    check(f"start with the computer is on: {startup.turn(True)!r}", startup.is_on())
+    names, earlier = set(shortcut.NAMES.values()), set(shortcut.OLD_NAMES.values())
+    shortcut.remove()
+    startup.turn(False)
+    with patch.dict(shortcut.NAMES, shortcut.OLD_NAMES):
+        before = [called(p) for p in shortcut.add()]
+        check(f"start with the computer is on: {startup.turn(True)!r}", startup.is_on())
+    check(f"the icons have the earlier name {before}", set(before) <= earlier)
     pet.start()
     time.sleep(8)
     check("the pet is on the desktop", pet.running())
-    icons = [p for name in ("窝伴", "Woban") for p in shortcut.places(name) if p.exists()]
+    icons = list(dict.fromkeys(p for name in (*names, *earlier) for p in shortcut.places(name) if p.exists()))
     entries = [p for p in startup.places() if p.exists()]
-    check(f"there is an icon and a start-up entry {[p.name for p in icons + entries]}", icons and entries)
+    check(f"there is an icon and a start-up entry {[p.name for p in icons + entries]}", len(icons) == len(before) and len(entries) == 1)
+    check("the pet gave them the new name", all(called(p) in names for p in (icons if sys.platform == "darwin" else icons + entries)))
     commands = [Path(found) for name in ("monash", "woban") if (found := shutil.which(name))]
     places = [paths.HOME, paths.SECRETS_DIR, *icons, *entries, *commands, Path(sys.prefix)]
     (OUT / "places.txt").write_text("".join(f"{p}\n" for p in places), encoding="utf-8", newline="\n")

@@ -7,7 +7,8 @@
   * Moodle、OnTrack 和考勤走的是同一个 Okta，都在这里登录（见 visit）。登录一次以后，Okta 还认得
     这个窗口的时候（Monash 是 6 小时），哪一样过期了都能在后台（无界面）自己登回去；不认了才打开窗口让你登。
   * Okta 的登录是“关掉浏览器就作废”的那种 cookie，而这个窗口登录完就关。所以每次启动都要接着上次的来
-    （RESUME），不然它每次都忘，每次都要 Okta Verify。登录页上的“保持登录”也替用户勾上（REMEMBER）。
+    （RESUME），不然它每次都忘，每次都要 Okta Verify。登录页上的“保持登录”也替用户勾上（REMEMBER），
+    而且要抢在用户点下一步之前（WATCH）：没勾着交上去，学校就不会记住这台电脑。
 
 浏览器：Chrome、Edge、Brave、Chromium 都行（Windows 自带 Edge）。`monash config browser <路径>` 可以指定。
 Chrome 136 起不许对默认配置目录开远程调试，独立目录不受影响。
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from .cdp import CDP, PipeCDP, WebSocketClosed
+from .cdp import CDP, PipeCDP, WebSocketClosed, browser_executable
 from .local_state import file_lock
 from .moodlelib import BASE_URL, HOST, MoodleAuthError, MoodleClient, now_iso, save_cookies
 from .paths import BROWSER, BROWSER_PROFILE, ensure_private_dir
@@ -34,6 +35,8 @@ from .paths import BROWSER, BROWSER_PROFILE, ensure_private_dir
 KEEP = ("MoodleSession", "MOODLEID", "AWSALB", "AWSELB")   # 只留 Moodle 自己要的，别存一堆统计 cookie
 
 
+OKTA = "okta.com"
+OKTA_HOURS = 6          # Monash 的 Okta 登录一次管这么久，从输完密码和验证码算起，中间用不用都一样（2026-12 量过）
 OKTA_SETTLE = 10        # 后台登录时，Okta 页面停住不动这么多秒，就是在等人输密码或 MFA
 WAIT = 30               # 后台登录时，前面还有一个后台登录在用专用目录的话，最多等它这么多秒
 RESUME = "--restore-last-session"        # 接着上次的来。不带它，浏览器一启动就把“关掉就作废”的 cookie 全删掉
@@ -43,6 +46,9 @@ REMEMBER = """(() => { const box = document.querySelector('input[type=checkbox][
 if (!box || box.dataset.woban || told.woban === 'no') return;
 box.dataset.woban = 'yes'; if (!box.checked) box.click();
 box.addEventListener('change', () => { told.woban = box.checked ? '' : 'no' }) })()"""
+# 守着登录页，框一出来马上勾。用户名是浏览器替用户填好的，框出来不到一秒就交上去了，隔一会儿看一次赶不上
+WATCH = """if (('.' + location.hostname).endsWith('.%s'))
+new MutationObserver(() => %s).observe(document, {childList: true, subtree: true})"""
 Found = TypeVar("Found")
 Result = TypeVar("Result")
 
@@ -57,14 +63,14 @@ class LoginBusy(LoginFailed):
 
 def find_browser() -> str | None:
     if BROWSER:
-        return BROWSER
+        return browser_executable(BROWSER)
     if sys.platform == "darwin":
         for app, exe in (("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"),
                          ("Brave Browser", "Brave Browser"), ("Chromium", "Chromium")):
             for root in (Path("/Applications"), Path.home() / "Applications"):
                 p = root / f"{app}.app" / "Contents" / "MacOS" / exe
                 if p.exists():
-                    return str(p)
+                    return browser_executable(str(p))
         return None
     if os.name == "nt":
         roots = [os.environ.get(k) for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
@@ -85,6 +91,8 @@ def find_browser() -> str | None:
 class Browser:
     """一个能用 CDP 控制的浏览器（POSIX 走管道，Windows 走本机端口）。profile 不给就是专用登录窗口的配置目录。"""
 
+    cdp: CDP | PipeCDP
+
     def __init__(self, url: str, headless: bool = False, profile: Path | None = None):
         exe = find_browser()
         if not exe:
@@ -98,10 +106,14 @@ class Browser:
             flags.insert(0, "--headless=new")
         try:
             self._start(exe, folder, flags)
-            self._open(url)
-        except (OSError, RuntimeError) as e:
-            if getattr(self, "proc", None):
-                self.proc.kill()
+            self._open()
+            if not headless:
+                self.watch()
+            self.go(url)
+        except BaseException as e:
+            self._release(force=True)
+            if not isinstance(e, (OSError, RuntimeError, subprocess.SubprocessError)):
+                raise
             raise LoginFailed("浏览器没能启动（如果这个专用窗口已经开着，先把它关掉再试）") from e
 
     def _start(self, exe: str, folder: Path, flags: list[str]) -> None:
@@ -125,13 +137,29 @@ class Browser:
             time.sleep(0.2)
         raise LoginFailed("没有启动")
 
-    def _open(self, url: str) -> None:
-        """打开 url，别的页面都关掉：接着上次的来，上次留下的页面也会一起回来，和这次的抢着登录会互相打断。"""
+    def _open(self) -> None:
+        """开一个空白页，别的页面都关掉：接着上次的来，上次留下的页面也会一起回来，和这次的抢着登录会互相打断。"""
         end = time.monotonic() + 10
         while not (old := self._pages()) and time.monotonic() < end:        # 它们和窗口是一起出来的，有了一个就都有了
             time.sleep(0.1)
-        self.cdp.call("Target.createTarget", {"url": url})
+        page = self.cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self._drop(old)
+        self.page = self.cdp.call("Target.attachToTarget", {"targetId": page, "flatten": True})["sessionId"]
+
+    def watch(self) -> None:
+        """以后在这一页里打开的登录页，“保持登录”的框一出来就勾上。self.page 断开就不管用了，所以一直连着。"""
+        self.cdp.call("Page.enable", session_id=self.page)
+        self.cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": WATCH % (OKTA, REMEMBER)}, session_id=self.page)
+
+    def forget(self, host: str) -> None:
+        """把这个网站的登录从窗口里拿掉。登录还没过期的话，网站直接就进去了，不会给新的。"""
+        for cookie in self.all_cookies():
+            if _under(f"https://{cookie['domain'].lstrip('.')}/", host):
+                self.cdp.call("Network.deleteCookies", {k: cookie[k] for k in ("name", "domain", "path")}, session_id=self.page)
+
+    def go(self, url: str) -> None:
+        with contextlib.suppress(TimeoutError):                 # timeout=0：只发出去。它要等网页有了回应才答复，网慢的时候要好几秒
+            self.cdp.call("Page.navigate", {"url": url}, timeout=0, session_id=self.page)
 
     def _pages(self) -> list[dict]:
         return [t for t in self.cdp.call("Target.getTargets").get("targetInfos", []) if t.get("type") == "page"]
@@ -168,8 +196,8 @@ class Browser:
         return None
 
     def remember(self) -> None:
-        """登录页出来了就把“保持登录”勾上。"""
-        self.run("okta.com", REMEMBER)
+        """登录页要是开在了另一个标签页里，watch 管不到，看见了再勾。"""
+        self.run(OKTA, REMEMBER)
 
     def show(self) -> None:
         """把登录窗口放到最上面。Windows 不让后台程序（桌宠、AI 软件）开的窗口跑到前面，会被别的窗口挡住。"""
@@ -200,14 +228,26 @@ class Browser:
             self.cdp.call("Browser.close", timeout=5)
         except Exception:  # noqa: BLE001
             pass
-        try:
-            self.cdp.close()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            self.proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
+        self._release()
+
+    def _release(self, *, force: bool = False) -> None:
+        # 启动到一半失败时，进程和连接可能只建好了一个。关掉连接后还要回收子进程。
+        if (cdp := getattr(self, "cdp", None)) is not None:
+            with contextlib.suppress(OSError):
+                cdp.close()
+        if (proc := getattr(self, "proc", None)) is None:
+            return
+        if not force:
+            try:
+                proc.wait(timeout=10)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.kill()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
 
 
 def _domain_matches(domain: str) -> bool:
@@ -231,7 +271,7 @@ def _under(url: str, host: str) -> bool:
 
 
 def _on_okta(urls: list[str]) -> bool:
-    return any(_under(u, "okta.com") for u in urls)
+    return any(_under(u, OKTA) for u in urls)
 
 
 @contextlib.contextmanager
@@ -262,20 +302,24 @@ def _one_at_a_time(interactive: bool, log):
 
 
 def visit(url: str, look: Callable[[Browser, list[str]], Found | None], check: Callable[[Found], Result | None],
-          *, interactive: bool, timeout: float, log=print) -> Result:
+          *, interactive: bool, timeout: float, log=print, forget: str = "") -> Result:
     """在专用窗口里打开 url 登录。look 从浏览器里取要的东西，check 拿去验证；都有结果就登录好了，窗口关掉。
 
     interactive=False：在后台试一次，靠 Okta 还认得这个窗口。Okta 的页面停住不动就是要人来，马上放弃
     （调用方再决定要不要开窗口）。
+    forget：先把这个网站的登录从窗口里拿掉再打开。登录还没过期、想提前换一份新的时候用（见 desk_services._early）。
     """
     with _one_at_a_time(interactive, log):
-        browser = Browser(url, headless=not interactive)
+        browser = Browser("about:blank" if forget else url, headless=not interactive)
         if interactive:
             log("已打开登录窗口：在里面登录 Monash（Okta + MFA），登录成功后窗口会自动关闭。")
         started = settled = time.monotonic()
         seen: list[str] = []
         shown = False
         try:
+            if forget:
+                browser.forget(forget)
+                browser.go(url)
             while time.monotonic() - started < timeout:
                 time.sleep(1.5)
                 try:
@@ -295,6 +339,7 @@ def visit(url: str, look: Callable[[Browser, list[str]], Found | None], check: C
                 if urls != seen:
                     seen, settled = urls, time.monotonic()
                 if not interactive and _on_okta(urls) and time.monotonic() - settled > OKTA_SETTLE:
+                    _okta_is_gone()
                     raise LoginFailed("自动登录不行（Okta 要重新输入密码或 MFA）")
                 if found is not None and (result := check(found)) is not None:
                     if interactive:
@@ -313,10 +358,25 @@ def _okta_is_back() -> None:
     jobs.update_status({"okta_at": time.time(), **again})
 
 
+def _okta_is_gone() -> None:
+    """后台试的时候 Okta 要人来：它已经不认得这个窗口了。"""
+    from . import jobs
+    jobs.update_status({"okta_gone_at": time.time()})
+
+
 def okta_since(ts: float) -> bool:
     """这个时间以后，有没有人在专用窗口里登录过。"""
     from . import jobs
     return float(jobs.read_status().get("okta_at") or 0) > ts
+
+
+def okta_hours() -> float | None:
+    """Okta 还认得专用窗口的话，是几小时以前登录的。不认得了，或者还没登录过，返回 None。"""
+    from . import jobs
+    status = jobs.read_status()
+    at, gone = (float(status.get(k) or 0) for k in ("okta_at", "okta_gone_at"))
+    hours = (time.time() - at) / 3600
+    return hours if at > gone and hours < OKTA_HOURS else None
 
 
 def login_moodle(interactive: bool = True, timeout: float = 600, log=print) -> dict:

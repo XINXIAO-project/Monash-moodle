@@ -39,7 +39,8 @@ class Context:
     """几项检查共用一个 Moodle 会话和课程列表，免得每项都重新拉。"""
 
     def __init__(self, client: MoodleClient | None = None, con=None):
-        self._client, self._courses = client, None
+        self._client = client
+        self._courses: list[dict] | None = None
         self.con = con or db_connect()
 
     @property
@@ -211,6 +212,8 @@ def deep_index(ctx: Context, probes: int = 5) -> dict:
 
 def deep_ed(ctx: Context, limit: int = 30) -> dict:
     name = "核对：Ed 帖子"
+    if not load_settings().get("use_ed", True):
+        return _check(name, OK, "不用 Ed，跳过")
     if not jobs.have_ed_token():
         return _check(name, WARN, "没有 Ed 令牌，跳过", "monash login ed")
     client, conn = edlib.EdClient(), edlib.db_connect()

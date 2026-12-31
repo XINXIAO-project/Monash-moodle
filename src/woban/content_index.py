@@ -147,7 +147,7 @@ def _ed_labels() -> dict[str, tuple[str, str, str | None]]:
         return {}
     rows = []
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
     except sqlite3.Error:
         return {}
     try:
@@ -210,10 +210,10 @@ def candidates() -> list[dict]:
         labels = _ed_labels()
         for p in ed_files.rglob("*"):
             if p.is_file() and p.suffix.lower() in INDEX_EXT and _inside(p, ed_files):
-                rel = p.relative_to(ed_files).as_posix()
-                if not pages and p.suffix.lower() == ".md" and rel not in labels:
+                ed_path = p.relative_to(ed_files).as_posix()
+                if not pages and p.suffix.lower() == ".md" and ed_path not in labels:
                     continue
-                course, title, url = labels.get(rel, (None, rel, None))
+                course, title, url = labels.get(ed_path, (None, ed_path, None))
                 files.append({"path": str(p), "source": "ed", "course": course, "title": title, "url": url})
     return files
 

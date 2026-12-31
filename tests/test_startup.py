@@ -4,11 +4,12 @@ import sys
 import time
 import types
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from woban import cli, desk, pet, shortcut, startup
-from woban.desk_pages import SAID, WORDS
+from woban.desk_pages import NAMES, OLD_NAMES, SAID, WORDS
 
 FOLDER = startup._folder                      # conftest 会把它换成临时文件夹，这里留着真的
 
@@ -44,23 +45,23 @@ def registry(monkeypatch):
             raise FileNotFoundError
     _on_system(monkeypatch, "windows")
     monkeypatch.setattr(startup, "_winreg", lambda: types.SimpleNamespace(
-        HKEY_CURRENT_USER=1, KEY_SET_VALUE=2, OpenKey=lambda *a: Key(),
+        HKEY_CURRENT_USER=1, KEY_QUERY_VALUE=1, KEY_SET_VALUE=2, OpenKey=lambda *a: Key(), SetValueEx=lambda key, name, _, kind, value: values.update({name: value}),
         QueryValueEx=lambda key, name: (missing(name), (values[name], 3))[1], DeleteValue=lambda key, name: (missing(name), values.pop(name))))
     monkeypatch.setattr(shortcut, "_link", lambda path, cmd, icon: path.write_text("\n".join(cmd), encoding="utf-8"))
     return values
 
 
 def test_windows_uses_the_startup_folder_and_follows_the_task_manager(usual, registry, monkeypatch):
-    link = usual / "startup" / "窝伴.lnk"
+    link = usual / "startup" / "安伴.lnk"
     assert not startup.is_on() and startup.turn(True) == "" and startup.is_on()
     assert "woban.pet" in link.read_text(encoding="utf-8") and "WOBAN_HOME" not in link.read_text(encoding="utf-8")
     registry[link.name] = b"\x03\0\0\0" + bytes(8)                                # 在任务管理器里关掉了
     assert not startup.is_on()
-    assert startup.turn(True) == "" and startup.is_on() and not registry          # 在窝伴里打开，那边也跟着打开
+    assert startup.turn(True) == "" and startup.is_on() and not registry          # 在安伴里打开，那边也跟着打开
     registry[link.name] = b"\x02" + bytes(11)
     assert startup.is_on()
     monkeypatch.setattr(startup, "system_lang", lambda: "en")                     # 换了系统语言：旧名字的也认得，不会留下两个
-    assert startup.is_on() and startup.turn(True) == "" and [p.name for p in link.parent.iterdir()] == ["Woban.lnk"]
+    assert startup.is_on() and startup.turn(True) == "" and [p.name for p in link.parent.iterdir()] == ["Anban.lnk"]
     assert startup.turn(False) == "" and startup.turn(False) == "" and not startup.is_on() and not list(link.parent.iterdir()) and not registry
 
 
@@ -69,7 +70,7 @@ def test_another_data_folder_gets_its_own_entry(registry, monkeypatch, tmp_path)
     monkeypatch.setenv("WOBAN_HOME", str(startup.HOME))
     startup.turn(True)
     link, = (tmp_path / "startup").iterdir()
-    assert link.name == "窝伴 my-trial-试用.lnk"
+    assert link.name == "安伴 my-trial-试用.lnk"
     for system, name in (("mac", f"{startup.LABEL}.my-trial-试用.plist"), ("other", "woban-my-trial-试用.desktop")):
         _on_system(monkeypatch, system)
         assert [p.name for p in startup.places()] == [name]
@@ -110,7 +111,7 @@ def test_linux_entry_and_the_switch_of_the_desktop(usual, monkeypatch, switch):
     entry, = startup.places()
     text = entry.read_text(encoding="utf-8")
     assert entry.name == "woban.desktop" and startup.is_on()
-    assert text.startswith("[Desktop Entry]\nType=Application\nName=Woban\nName[zh]=窝伴\n") and "TryExec=/opt/my tools/python\n" in text
+    assert text.startswith("[Desktop Entry]\nType=Application\nName=Anban\nName[zh]=安伴\n") and "TryExec=/opt/my tools/python\n" in text
     assert 'Exec="/opt/my tools/python" "-I" "-m" "woban.pet"\n' in text
     entry.write_text(text + switch + "\n", encoding="utf-8")
     assert not startup.is_on()
@@ -134,10 +135,10 @@ def test_real_folders(monkeypatch, tmp_path):
 
 
 def test_moved_program_or_data_is_written_again(usual, registry, monkeypatch):
-    icon, link = usual / "desktop" / "窝伴", usual / "startup" / "窝伴.lnk"
+    icon, link = usual / "desktop" / "安伴", usual / "startup" / "安伴.lnk"
     startup.refresh()
     assert not icon.exists() and not link.parent.exists()                         # 没有的不会添出来
-    shortcut._make(icon, "窝伴")
+    shortcut._make(icon, "安伴")
     startup.turn(True)
     before = icon.read_text(encoding="utf-8"), link.read_text(encoding="utf-8")
     icon.write_text("same place", encoding="utf-8")
@@ -153,6 +154,52 @@ def test_moved_program_or_data_is_written_again(usual, registry, monkeypatch):
     monkeypatch.setattr(pet, "command", lambda: ["/trial/python", "-m", "woban.pet"])
     startup.refresh()
     assert "/new/python" in icon.read_text(encoding="utf-8") and "/new/python" in link.read_text(encoding="utf-8")
+
+
+def test_the_entry_gets_the_new_name_and_keeps_its_switch(usual, registry, monkeypatch):
+    folder = usual / "startup"
+
+    def names():
+        return sorted(p.name for p in folder.iterdir())
+    with patch.dict(NAMES, OLD_NAMES):                                            # 1.0.0 放的：那时候叫窝伴
+        startup.turn(True)
+        monkeypatch.setattr(startup, "HOME", usual / "trial")
+        monkeypatch.setenv("WOBAN_HOME", str(startup.HOME))
+        startup.turn(True)
+    assert names() == ["窝伴 trial.lnk", "窝伴.lnk"]
+    trial = (folder / "窝伴 trial.lnk").read_bytes()
+    registry["窝伴.lnk"] = off = b"\x03" + bytes(range(11))                        # 平常那一份的，在任务管理器里关掉了
+    startup.refresh()
+    assert names() == ["安伴 trial.lnk", "窝伴.lnk"] and (folder / "安伴 trial.lnk").read_bytes() == trial and startup.is_on()      # 只换自己那一个
+    assert registry == {"窝伴.lnk": off}
+    monkeypatch.delenv("WOBAN_HOME")
+    monkeypatch.setattr(startup, "HOME", usual / "data")
+
+    def refuse(path, new):
+        raise PermissionError
+    with monkeypatch.context() as m:
+        m.setattr(startup.Path, "rename", refuse)
+        startup.refresh()
+    assert names() == ["安伴 trial.lnk", "窝伴.lnk"] and not startup.is_on()          # 不让改名：还是原来的样子
+    startup.refresh()
+    assert names() == ["安伴 trial.lnk", "安伴.lnk"] and registry == {"安伴.lnk": off} and not startup.is_on()      # 关掉了的还是关着
+    assert startup.turn(True) == "" and startup.is_on() and not registry
+    with patch.dict(NAMES, OLD_NAMES):
+        startup.turn(True)
+    assert names() == ["安伴 trial.lnk", "安伴.lnk", "窝伴.lnk"]                      # 两个名字都有：不盖掉，关的时候一起关
+    startup.refresh()
+    assert len(names()) == 3 and startup.turn(False) == "" and names() == ["安伴 trial.lnk"] and not startup.is_on()
+
+
+def test_linux_entry_gets_the_new_name_and_stays_off(usual, monkeypatch):
+    _on_system(monkeypatch, "other")
+    with patch.dict(NAMES, OLD_NAMES):
+        startup.turn(True)
+    entry, = startup.places()
+    text = entry.read_text(encoding="utf-8") + "Hidden=true\n"
+    entry.write_text(text, encoding="utf-8")
+    startup.refresh()
+    assert entry.read_text(encoding="utf-8") == text.replace("Name=Woban\nName[zh]=窝伴\n", "Name=Anban\nName[zh]=安伴\n") != text and not startup.is_on()
 
 
 def test_a_blocked_entry_is_said_in_the_window_and_the_terminal(usual, registry, monkeypatch, capsys):

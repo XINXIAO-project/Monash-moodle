@@ -64,6 +64,27 @@ class ConfigTests(unittest.TestCase):
         self.assertIs(cli.parse_setting("web_notes", "off", True), False)
         self.assertEqual(cli.parse_setting("browser", "C:\\Chrome\\chrome.exe", ""), "C:\\Chrome\\chrome.exe")
 
+    def test_invalid_numeric_settings_cannot_break_the_next_start(self):
+        for key, raw in (("tz_offset", "24"), ("tz_offset", "-24"), ("tz_offset", "nan"),
+                         ("max_file_mb", "inf"), ("auto_sync_hours", "1e999"), ("name_limit", "nan")):
+            with self.subTest(key=key, raw=raw), self.assertRaises(ValueError):
+                cli.parse_setting(key, raw, 8)
+
+
+def test_config_can_repair_a_bad_timezone_even_in_a_new_process(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    path = tmp_path / "settings.json"
+    for key, bad, good in (("tz_offset", 24, 9.5), ("timezone", "Mars/Base", "Asia/Kuala_Lumpur")):
+        path.write_text(json.dumps({key: bad, "use_ed": False}), encoding="utf-8")
+        result = subprocess.run([sys.executable, "-m", "woban", "config", key, str(good)],
+                                env={**os.environ, "WOBAN_HOME": str(tmp_path)}, capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(path.read_text(encoding="utf-8")) == {key: good, "use_ed": False}
+
 
 def test_update_installs_from_this_repository_never_pypi():
     git, zipped = cli.update_commands(media=False)

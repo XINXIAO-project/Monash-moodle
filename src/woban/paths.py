@@ -20,6 +20,7 @@ settings.json 里的每一项也能用 WOBAN_<大写名字> 覆盖，比如 WOBA
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -62,7 +63,7 @@ DEFAULTS = {
     "tz_offset": 8,               # Moodle 账号的时区（页面上的时间按它显示）：马来西亚 8，澳洲 10（夏令时 11）
     "files_dir": "",              # 课件放哪；空 = 数据目录下的 files。Windows 路径太长时改成 C:\\Monash 之类
     "browser": "",                # 登录窗口用哪个浏览器程序；空 = 自动找 Chrome / Edge / Brave
-    "school_window": True,        # 从桌宠点开的 Moodle、OnTrack、考勤网页，开在窝伴自己的浏览器窗口里，已经登录好；false = 用平时的浏览器
+    "school_window": True,        # 从桌宠点开的 Moodle、OnTrack、考勤网页，开在安伴自己的浏览器窗口里，已经登录好；false = 用平时的浏览器
     "export_format": "pdf",       # 课程资料正文导出为 pdf、both（PDF 和 md）或 md
     "export_dir": "",             # 课程资料导出到哪；空 = “下载”。每次导出在弹窗里选过就记住
     "google_docs_format": "pdf",  # Google Docs 导出格式：pdf 或 docx
@@ -74,6 +75,25 @@ DEFAULTS = {
 }
 
 
+def numeric_setting(key: str, raw) -> int | float:
+    """命令行、配置文件和环境变量都允许半小时时区、小数小时和小数 MB。"""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key} 要填数字") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{key} 要填有限的数字")
+    if key == "tz_offset":
+        from datetime import timedelta, timezone
+        try:
+            timezone(timedelta(hours=value))
+        except (ValueError, OverflowError):
+            raise ValueError("tz_offset 要大于 -24 且小于 24，例如 9.5") from None
+    if key == "max_file_mb" and value < 0:
+        raise ValueError("max_file_mb 要填 0 或正数，0 = 不限")
+    return int(value) if value.is_integer() else value
+
+
 def _env_value(key: str, default):
     """WOBAN_<KEY> 覆盖一项设置，按默认值的类型转换。"""
     raw = os.environ.get("WOBAN_" + key.upper())
@@ -83,18 +103,29 @@ def _env_value(key: str, default):
         return raw.strip().lower() in ("1", "true", "yes", "on")
     if isinstance(default, (int, float)):
         try:
-            return type(default)(float(raw))
+            return numeric_setting(key, raw)
         except ValueError:
             return None
     return raw
 
 
-def load_settings() -> dict:
+def _stored_settings() -> dict:
     try:
-        out = {**DEFAULTS, **json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))}
-    except (OSError, ValueError, TypeError):
-        out = dict(DEFAULTS)
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_settings() -> dict:
+    saved = _stored_settings()
+    out = {**DEFAULTS, **saved}
     for key, default in DEFAULTS.items():
+        if key in saved and type(default) in (int, float):
+            try:
+                out[key] = numeric_setting(key, saved[key])
+            except ValueError:       # 旧设置写错时也要能启动并用 config 修正
+                out[key] = default
         v = _env_value(key, default)
         if v is not None:
             out[key] = v
@@ -121,7 +152,7 @@ ED_FILES_DIR = Path(_ED_DATA) / "files" if _ED_DATA else DATA_DIR / "ed-files"  
 ED_TOKEN_FILE = Path((os.environ.get("WOBAN_ED_TOKEN") if is_default_profile() else None) or SECRETS_DIR / "ed-token")
 BROWSER_PROFILE = HOME / "browser-profile"   # 专用登录窗口的配置目录，和日常浏览器分开
 LOG_FILE = HOME / "mcp.log"
-TZ_OFFSET = float(os.environ.get("WOBAN_TZ_OFFSET") or _s["tz_offset"])
+TZ_OFFSET = float(_s["tz_offset"])
 BROWSER = os.environ.get("WOBAN_BROWSER") or _s["browser"]
 
 
@@ -143,11 +174,7 @@ def write_secret(path: Path, text: str) -> None:
 def save_settings(values: dict) -> None:
     from .local_state import atomic_write, file_lock
     with file_lock(SETTINGS_FILE.with_suffix(".lock")):
-        cur = {}
-        try:
-            cur = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
+        cur = _stored_settings()
         cur.update(values)
         atomic_write(SETTINGS_FILE, json.dumps(cur, ensure_ascii=False, indent=2) + "\n")
 

@@ -1,4 +1,4 @@
-"""窝伴里只有我们自己的开发者信息：别人的名字、邮箱、仓库和登录应用一处都不能有（ADR 0009）。
+"""安伴里只有我们自己的开发者信息：别人的名字、邮箱、仓库和登录应用一处都不能有（ADR 0009）。
 
 这里只写“允许谁”，不列不允许的名字，免得名单本身又把它们写进来。
 唯一的例外是 LICENSE：用了 MIT 许可的代码，就必须带着它的版权声明。
@@ -65,7 +65,7 @@ def test_the_licence_keeps_every_copyright_notice():
 
 
 def test_the_documents_only_name_what_exists():
-    """文档里提到的测试、代码文件和别的文档都真的在，免得说明书说的是一个旧的窝伴。"""
+    """文档里提到的测试、代码文件和别的文档都真的在，免得说明书说的是一个旧的安伴。"""
     missing = []
     for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "skills").rglob("*.md")]:
         text = doc.read_text(encoding="utf-8")
@@ -83,7 +83,7 @@ def test_the_documents_only_name_what_exists():
 
 
 def test_only_our_own_version_numbers():
-    """窝伴从 1.0.0 开始。文档里不该出现更早那套编号，也不该有“某个旧版本加的”这种说法。"""
+    """安伴从 1.0.0 开始。文档里不该出现更早那套编号，也不该有“某个旧版本加的”这种说法。"""
     current = tuple(int(x) for x in re.search(r'__version__ = "([\d.]+)"', (ROOT / "src/woban/__init__.py").read_text(encoding="utf-8"))[1].split("."))
     bad = []
     for name, text in _texts():

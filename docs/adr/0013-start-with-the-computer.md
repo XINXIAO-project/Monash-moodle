@@ -20,7 +20,7 @@ be able to start by itself, on three systems that each do this their own way.
   sessions start programs in the home folder, where Python would take a student's `random.py` for its
   own. `-I` prevents that, and also ignores `PYTHONHOME` and `PYTHONPATH` set for another Python.
 - **The system's own switch counts.** Someone may switch it off in Task Manager, in the login items of
-  macOS or in the settings of a Linux desktop. Woban then shows it as off. Switching it on in Woban
+  macOS or in the settings of a Linux desktop. Anban then shows it as off. Switching it on in Anban
   clears that, except on macOS, which leaves it to the user, so the right page of System Settings opens.
 - **Paths are kept up to date.** The entry contains where Python and the data folder are. The pet
   compares this at every start and writes its entry and its icons again when something has moved.

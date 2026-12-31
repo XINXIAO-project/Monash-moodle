@@ -86,6 +86,8 @@ class Moodle:
 @pytest.fixture
 def libraries(monkeypatch, tmp_path):
     """一门两个课号合开的课，Moodle 和 Ed 上都有东西。"""
+    tmp_path = tmp_path / "课件 #1"
+    tmp_path.mkdir()
     monkeypatch.setattr(E, "DATA_DIR", tmp_path)
     monkeypatch.setattr(E, "ED_DB", tmp_path / "ed.db")
     monkeypatch.setattr(moodlelib, "MoodleClient", Moodle)
@@ -118,6 +120,13 @@ def test_every_place_is_searched_under_both_unit_codes(libraries):
     assert got["sources"][2]["week"] == 5 and got["sources"][2]["title"] == "Week 05 - Trees"
     assert got["coverage"]["missed"] == [] and got["coverage"]["pictures"] == 1                # 认不了图就不下载
     assert E.collect([])["sources"] == []
+
+
+def test_disabled_ed_is_skipped_even_if_an_old_mirror_is_present(libraries, monkeypatch):
+    monkeypatch.setenv("WOBAN_USE_ED", "false")
+    result = E.collect([row(course="FIT2109")])
+    assert result["sources"] and {s["kind"] for s in result["sources"]} == {"moodle"}
+    assert result["coverage"]["ed"] == "Disabled"
 
 
 def test_what_could_not_be_looked_at_is_said(libraries, monkeypatch):

@@ -293,10 +293,12 @@ def login_browser(
     interactive: bool = True,
     timeout: float = 300.0,
     log=print,
+    fresh: bool = False,
 ) -> dict[str, Any]:
     """在专用窗口里登录 OnTrack（见 browser_login.visit）。Okta 还认得那个窗口的话，在后台就能登好。
 
     正好有别的登录在用专用窗口时抛 LoginBusy：不是登录过期，过一会儿再来就行。
+    fresh=True：窗口里原来的登录还没过期也不用它，换一份新的。
     """
     from .browser_login import Browser, LoginBusy, LoginFailed, visit
 
@@ -318,7 +320,8 @@ def login_browser(
         return save_stored_session(session) if session else None
 
     try:
-        return visit(discover_login_url(base), look, check, interactive=interactive, timeout=timeout, log=log)
+        return visit(discover_login_url(base), look, check, interactive=interactive, timeout=timeout, log=log,
+                     forget=urllib.parse.urlsplit(base).hostname or "" if fresh else "")
     except LoginBusy:
         raise
     except LoginFailed as e:
@@ -335,6 +338,19 @@ def login(base_url: str, *, window: bool = False, timeout: float = 300.0, log=pr
         except OnTrackAuthError:
             pass
     return login_browser(base_url, interactive=True, timeout=timeout, log=log)
+
+
+def login_ends() -> float | None:
+    """现在这份登录什么时候作废：从登录那时起 7 天，中间用不用都一样。没登录，或者网站没说，返回 None。"""
+    for cookie in (load_stored_session() or {}).get("refresh_cookies") or []:
+        if cookie.get("name") == "refresh_token" and isinstance(cookie.get("expires"), (int, float)) and cookie["expires"] > 0:
+            return float(cookie["expires"])
+    return None
+
+
+def renew() -> dict[str, Any]:
+    """登录还没过期，在后台先换一份新的。换不成会抛错误，原来那份照样能用。"""
+    return login_browser(configured_base_url(), interactive=False, timeout=25.0, log=lambda *_: None, fresh=True)
 
 
 def parse_pasted_credentials(raw: str, base_url: str, username: str | None = None) -> dict[str, Any]:

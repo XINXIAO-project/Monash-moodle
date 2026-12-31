@@ -22,11 +22,13 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from . import htmldom
 from .edlib import DB_PATH as ED_DB
 from .moodlelib import FILES_DIR, now_iso
+from .paths import load_settings
 from .syncer import safe_name
 
 UA = "woban (personal study helper; fetches course notes linked from Moodle/Ed)"
@@ -94,15 +96,14 @@ def collect_links(moodle_con: sqlite3.Connection) -> list[tuple[str, str, str]]:
     """跟踪的课里所有外部链接：Moodle 的 links 表 + Ed Lessons 的网页 slide。"""
     rows = [(r["code"], r["url"], r["title"]) for r in moodle_con.execute(
         "SELECT c.code, l.url, l.title FROM links l JOIN courses c ON c.id = l.course_id WHERE c.tracked = 1")]
-    if ED_DB.exists():
+    if load_settings().get("use_ed", True) and ED_DB.exists():
         try:
-            con = sqlite3.connect(f"file:{ED_DB.as_posix()}?mode=ro", uri=True)
-            for code, url, title in con.execute(
-                    "SELECT c.code, f.url, f.title FROM lesson_files f JOIN courses c ON c.id = f.course_id "
-                    "WHERE c.tracked = 1 AND f.type = 'webpage' AND f.url IS NOT NULL"):
-                m = re.search(r"[A-Z]{3}\d{4}", code or "")
-                rows.append((m.group(0) if m else None, url, title))
-            con.close()
+            with closing(sqlite3.connect(ED_DB.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+                for code, url, title in con.execute(
+                        "SELECT c.code, f.url, f.title FROM lesson_files f JOIN courses c ON c.id = f.course_id "
+                        "WHERE c.tracked = 1 AND f.type = 'webpage' AND f.url IS NOT NULL"):
+                    m = re.search(r"[A-Z]{3}\d{4}", code or "")
+                    rows.append((m.group(0) if m else None, url, title))
         except sqlite3.Error:
             pass
     return rows
@@ -195,10 +196,11 @@ def load_robots(site: str) -> urllib.robotparser.RobotFileParser | None:
         with urllib.request.urlopen(req, timeout=15) as r:
             rp.parse(r.read(512 * 1024).decode("utf-8", "replace").splitlines())
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            rp.disallow_all = True
-        else:
-            rp.allow_all = True
+        with e:
+            if not 400 <= e.code < 500:
+                return None
+            rule = "Disallow: /" if e.code in (401, 403) else "Allow: /"
+            rp.parse(["User-agent: *", rule])
     except (urllib.error.URLError, TimeoutError, OSError):
         return None
     return rp

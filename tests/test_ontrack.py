@@ -328,6 +328,24 @@ def test_resolve_session_renews_via_refresh_cookie_and_strips_dead_cookie(isolat
 
 # ---------------------------------------------------------------- 快照、截止与下载校验
 
+def test_a_new_sign_in_before_the_old_one_ends(isolated_ontrack, monkeypatch):
+    """一次登录管 7 天，用不用都一样。提前换的时候不能用窗口里旧的那份，不然日子不会变长。"""
+    from woban import browser_login
+    assert ontrack.login_ends() is None
+    old = {"name": "refresh_token", "value": "made up", "expires": 1900000000.5}
+    ontrack.save_stored_session({"base_url": ontrack.DEFAULT_BASE_URL, "username": "abcd0001", "access_token": "t", "auth_token_expiry": _future_iso(), "refresh_cookies": [old]})
+    assert ontrack.login_ends() == 1900000000.5
+    asked = []
+    monkeypatch.setattr(ontrack, "discover_login_url", lambda base: "https://okta.example.edu/ontrack")
+    monkeypatch.setattr(browser_login, "visit", lambda url, look, check, **how: asked.append((url, how["interactive"], how["forget"])))
+    ontrack.renew()
+    ontrack.login_browser(ontrack.DEFAULT_BASE_URL, interactive=False)
+    assert asked == [("https://okta.example.edu/ontrack", False, "ontrack.infotech.monash.edu"), ("https://okta.example.edu/ontrack", False, "")]
+    for unknown in (-1, None, "2030-01-01"):                                                  # 关掉浏览器就作废的、粘贴进来的：不知道什么时候到期
+        ontrack.save_stored_session({**ontrack.load_stored_session(), "refresh_cookies": [{**old, "expires": unknown}]})
+        assert ontrack.login_ends() is None
+
+
 def test_build_project_snapshot_flexible_dates_extensions_and_sorting():
     proj = ontrack.parse_project(_sample_project())
     unit = ontrack.parse_unit(_sample_unit())

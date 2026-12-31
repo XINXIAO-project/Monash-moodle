@@ -30,7 +30,7 @@ from typing import Any, NamedTuple
 
 from . import __version__, desk_services, errors, pet_alerts, pet_art, site_window, theme
 from . import units as unit_names
-from .desk_pages import NAME_MAX, NAMES
+from .desk_pages import NAME_MAX, NAMES, OLD_NAMES
 from .desk_service_pages import Pages
 from .moodlelib import BASE_URL
 from .paths import DATA_DIR, ED_DB, FILES_DIR, HOME, load_settings, save_settings
@@ -82,11 +82,10 @@ def sign_in() -> int:
 def sync(how: str = "") -> int:
     """同步一遍，进度写进 SYNC_LOG，网页照着它显示。how 是 quick 就只看有必要看的活动（见 jobs.sync_moodle）。"""
     from . import jobs
-    if jobs.syncing():
-        return BUSY
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with SYNC_LOG.open("w", encoding="utf-8", buffering=1) as f:
-        status = jobs.sync_all(lambda *words: print(*words, file=f), quick=how == "quick")
+    status = jobs.sync_all(quick=how == "quick", log_file=SYNC_LOG)
+    if status.get("sync_state") == "busy":
+        return BUSY
     return PARTIAL if status.get("sync_state") == "partial" else 0
 
 
@@ -126,7 +125,7 @@ class Task:
         with self.lock:
             self.started, self.code = time.time(), None
             nice: dict[str, Any] = {"creationflags": BELOW_NORMAL} if gently and os.name == "nt" else {}
-            self.proc = subprocess.Popen([*(["nice"] if gently and os.name != "nt" else []), sys.executable, "-m", "woban.desk", self.name, *args],
+            self.proc = subprocess.Popen([*(["nice"] if gently and os.name != "nt" else []), sys.executable, "-X", "utf8", "-m", "woban.desk", self.name, *args],
                                          stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.DEVNULL, **nice)
         return True
 
@@ -199,7 +198,7 @@ def units() -> list[str]:
     from .library import _read_db
     every = known()
     found = {every[code].key if code in every else code for _, code in tracked()}
-    con = _read_db(ED_DB)
+    con = _read_db(ED_DB) if load_settings().get("use_ed", True) else None
     if con is not None:
         try:
             for r in con.execute("SELECT code FROM courses WHERE tracked=1"):
@@ -238,6 +237,16 @@ def read_ed(unread_only: bool = False, days: int = 7) -> dict | None:
         con.close()
 
 
+def without_ed(data: dict) -> dict:
+    """关掉 Ed 后立刻更新待办。保留 Moodle、邮箱等内容，原来的那份可能还在别的线程里用。"""
+    from .changes import from_ed
+    from .content_index import ED_PREFIX
+    return {**data, "ed_unread_replies": [], "ed_lessons": [],
+            "announcements": [n for n in data.get("announcements") or [] if n.get("source") != "ed"],
+            "new_files": [f for f in data.get("new_files") or [] if not f.get("path", "").startswith(ED_PREFIX)],
+            "changes": [c for c in data.get("changes") or [] if not from_ed(c)]}
+
+
 def read_drafts(data: dict) -> dict | None:
     """还在草稿里的那几个作业，去 Moodle 上看看交了没有。只看有草稿的课。"""
     from . import features, mcp_server, todo
@@ -267,10 +276,7 @@ def guess_zone() -> None:
 
 
 def set_zone(zone: str) -> None:
-    from . import features
-    from .paths import page_timezone
     save_settings({"timezone": zone})
-    features.PAGE_TZ = page_timezone()       # 导入时就读好了的，改完不用重开桌宠
 
 
 def progress(lines: list[str], units: list[str], ed: bool, seconds: float) -> dict:
@@ -379,7 +385,7 @@ def save_units(keys: list[str]) -> None:
     before = {c for r in rows if r["tracked"] for c in codes(r)}
     after = {c for r in rows if r["id"] in moodle for c in codes(r)}
     known = {c for r in rows for c in codes(r)}
-    if not ED_DB.exists():
+    if not load_settings().get("use_ed", True) or not ED_DB.exists():
         return
     conn = edlib.db_connect()
     try:
@@ -450,7 +456,7 @@ def app_windows() -> list[int]:
             user32.GetClassNameW(wintypes.HWND(hwnd), text, 512)
             if text.value.startswith("Chrome_WidgetWin"):
                 user32.GetWindowTextW(wintypes.HWND(hwnd), text, 512)
-                if text.value.endswith(tuple(f"· {name}" for name in NAMES.values())):
+                if text.value.endswith(tuple(f"· {name}" for name in (*NAMES.values(), *OLD_NAMES.values()))):
                     found.append(hwnd)
         return True
     user32.EnumWindows(getattr(ctypes, "WINFUNCTYPE")(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(look), 0)
@@ -590,7 +596,7 @@ class Desk:
     # ---- 去学校的网站
 
     def visit(self, url: str) -> bool:
-        """打开一个网址。窝伴登录过的学校网站开在窝伴的窗口里，已经登录好（见 site_window）；别的用平时的浏览器。
+        """打开一个网址。安伴登录过的学校网站开在安伴的窗口里，已经登录好（见 site_window）；别的用平时的浏览器。
 
         返回 False：Moodle 的登录过期了，正在登录，登录好由 arrive 接着打开。要问网络，可能等几秒。
         """
@@ -626,7 +632,7 @@ class Desk:
             self.out(url)
 
     def ready(self) -> None:
-        """登录换过的话，趁空放进窝伴的窗口里，点网页的时候不用等。"""
+        """登录换过的话，趁空放进安伴的窗口里，点网页的时候不用等。"""
         threading.Thread(target=site_window.prepare, daemon=True).start()
 
     # ---- 状态
@@ -635,6 +641,8 @@ class Desk:
         self.failed = isinstance(got, Exception)
         if not isinstance(got, Exception):
             with self.settling:
+                if not load_settings().get("use_ed", True):
+                    got = without_ed(got)
                 if self.data and not got.get("drafts_known", True):       # 这次没看全（多半是登录过期）：上次还在草稿里的，不能当成已经交了
                     have = {a.get("cmid") for a in got.get("drafts") or []}
                     got["drafts"] = [*(got.get("drafts") or []), *(a for a in self.data.get("drafts") or [] if a.get("cmid") not in have)]
@@ -1002,6 +1010,10 @@ class Desk:
 
     def do_no_ed(self, form: dict) -> Reply:
         save_settings({"use_ed": False})
+        with self.settling:
+            self.turn += 1     # 不让之前发出的已读状态查询把 Ed 的内容加回来
+            if self.data is not None:
+                self.data = without_ed(self.data)
         return self.back(form, "ed_off")
 
     def do_units(self, form: dict[str, list[str]]) -> Reply:
@@ -1149,7 +1161,7 @@ class Desk:
         return self._live(p.mail(box, {**s, "apps": [a for a in ai_apps() if a["on"]]}), s["busy"])
 
     def do_ai_open(self, form: dict) -> Reply:
-        """打开用户自己的 Claude，把问题填好，发不发由用户。问题里没有信的内容，信由那边用窝伴的工具读。"""
+        """打开用户自己的 Claude，把问题填好，发不发由用户。问题里没有信的内容，信由那边用安伴的工具读。"""
         if not desk_services.connected("mail"):
             return Reply(404, self.pages().problem("wrong", "wrong_do"))
         try:
@@ -1213,7 +1225,7 @@ class Desk:
             return self.back({"back": f"/connect?to={name}"}, "join_busy")
         self.fetching[name].stop()
         desk_services.leave(name)
-        self.ready()                                         # 窝伴的窗口里那一份登录也拿掉
+        self.ready()                                         # 安伴的窗口里那一份登录也拿掉
         self.merge()
         return self.back({"back": "/settings"}, "c_left")
 

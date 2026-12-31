@@ -149,14 +149,17 @@ def update_cookies(set_cookies: list[str]) -> int:
         except CookieError:
             continue
         for name, morsel in jar.items():
-            expires = -1
+            expires = -1.0
             if morsel["max-age"]:
-                expires = time.time() + int(morsel["max-age"])
+                try:
+                    expires = time.time() + int(morsel["max-age"])
+                except (ValueError, OverflowError):
+                    continue  # 无效的有效期不能覆盖原来的会话，也不耽误处理其他 cookie
             elif morsel["expires"]:
                 try:
                     expires = parsedate_to_datetime(morsel["expires"]).timestamp()
-                except (TypeError, ValueError):
-                    expires = -1
+                except (TypeError, ValueError, OverflowError, OSError):
+                    expires = -1.0
             if not morsel.value or (expires != -1 and expires < time.time()):
                 changed += cookies.pop(name, None) is not None
                 continue
@@ -294,10 +297,11 @@ def parse_day(panel, key: str, page_url: str = UNITS) -> list[dict]:
         synthetic = _synthetic_completed(entry_href)
         real = "" if synthetic else entry_href
         completed = synthetic or (not real and (completed_hint or _done(text + " " + clue)))
-        row = {"course": course.group(0).upper(), "session": session, "attendanceLabel": text,
-               "time": when.group(0), "entryUrl": "" if completed else real, "completed": completed,
+        code, start = course.group(0).upper(), when.group(0)
+        row = {"course": code, "session": session, "attendanceLabel": text,
+               "time": start, "entryUrl": "" if completed else real, "completed": completed,
                "sourceUrl": page_url}
-        row_key = f"{key}|{row['course']}|{session.lower()}|{row['time'].lower()}"
+        row_key = f"{key}|{code}|{session.lower()}|{start.lower()}"
         for i, item in enumerate(sessions):
             if item["_key"] == row_key:
                 final = item["completed"] or completed
@@ -354,14 +358,14 @@ def day_options(document) -> list[str]:
     return [o.get("value") for o in select.find_all("option") if o.get("value")]
 
 
-def read_days(keys: list[str]) -> dict:
+def read_days(keys: list[str]) -> dict[str, list[dict] | None]:
     """一次请求读多天。返回 {日期 key: 班次列表}；门户不提供的日期是 None。"""
     with portal_lock():
         html, set_cookies = fetch(UNITS)
         update_cookies(set_cookies)
     document = htmldom.parse(html)
     offered = set(day_options(document))
-    out = {}
+    out: dict[str, list[dict] | None] = {}
     for key in keys:
         if key not in offered:
             out[key] = None

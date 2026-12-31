@@ -127,6 +127,14 @@ def test_new_cookies_from_the_portal_are_saved(monkeypatch, tmp_path):
     assert cookies["fresh"]["path"] == "/student/"
 
 
+def test_invalid_cookie_lifetime_does_not_break_other_updates(monkeypatch, tmp_path):
+    path = state_file(monkeypatch, tmp_path, [{"name": "keep", "value": "old", "domain": "d", "path": "/"}])
+    changed = attendance_http.update_cookies(["keep=new; Max-Age=invalid", "another=ok; Max-Age=30"])
+    cookies = {c["name"]: c for c in json.loads(path.read_text())["cookies"]}
+    assert changed == 1 and cookies["keep"]["value"] == "old"
+    assert cookies["another"]["expires"] > 0
+
+
 @pytest.fixture
 def cache(monkeypatch, tmp_path):
     monkeypatch.setattr(attendance, "CACHE_FILE", tmp_path / "records.json")

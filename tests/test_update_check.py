@@ -236,7 +236,7 @@ def test_system_notification_once_per_version(tmp_path, monkeypatch):
     sent = []
     send = lambda title, body: sent.append((title, body)) or True  # noqa: E731
     assert K.check_update(send) is True and K.check_update(send) is False
-    assert sent == [("窝伴：有新版本 99.0.0", "加了后台续期\n点桌面上的桌宠，再点“更新”")]
+    assert sent == [("安伴：有新版本 99.0.0", "加了后台续期\n点桌面上的桌宠，再点“更新”")]
     monkeypatch.setattr(U, "load_settings", lambda: {"update_check": False})
     _cache(tmp_path, latest="99.0.1")
     assert K.check_update(send) is False and len(sent) == 1

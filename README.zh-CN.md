@@ -1,4 +1,4 @@
-# 窝伴 Woban
+# 安伴 Anban
 
 [English](README.md) · **中文**
 
@@ -11,13 +11,13 @@
 </tr>
 </table>
 
-<sub>图里的课程数据是编的。</sub>
+<sub>图里的课程数据是编的。安伴，就是让人安心的陪伴。1.0.5 和更早的版本叫窝伴（Woban）。</sub>
 
 ## 安装
 
 电脑上要有 Chrome、Edge 或 Brave。不需要管理员权限。
 
-1. **下载** [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip)，把整个压缩包解压出来（右键，全部解压缩）。
+1. **下载** [Anban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Anban.zip)，把整个压缩包解压出来（右键，全部解压缩）。
 2. **双击安装。** 在解压出来的文件夹里，Windows 双击 `Install-Windows`，苹果电脑双击 `Install-Mac`；Linux 右键 `Install-Linux`，选“作为程序运行”。第一次要几分钟，装好后桌宠会出现在屏幕右下角。
 3. **跟着它走。** 先给它起个名字，再登录 Moodle、连接 Ed、确认你的课、同步一次。
 
@@ -25,11 +25,11 @@
 
 > Windows 弹出“已保护你的电脑”时，点“更多信息”，再点“仍要运行”。苹果电脑不让打开时，到“系统设置 → 隐私与安全性”最下面点“仍要打开”；问“终端”能不能访问“下载”文件夹时，选允许。目前只有 Windows 上有人日常在用。苹果电脑和 Linux 上的安装、使用和更新由自动检查走过一遍，遇到问题请告诉我们。
 
-登录 Moodle 时会打开一个单独的窗口，在里面像平时一样登录 Monash（Okta 和 MFA）。你的密码不会被看到，也不会被保存。“保持登录”（Keep me signed in）已经替你勾好，公用的电脑上请取消。登录这一次，OnTrack 和考勤也能用；学校还记得这次登录的时候，窝伴会自己登回去。
+登录 Moodle 时会打开一个单独的窗口，在里面像平时一样登录 Monash（Okta 和 MFA）。你的密码不会被看到，也不会被保存。“保持登录”（Keep me signed in）已经替你勾好，公用的电脑上请取消。登录这一次，OnTrack 和考勤也能用；学校还记得这次登录的时候，安伴会自己登回去。
 
 ## 怎么用
 
-点一下桌宠，就能看到接下来 7 天要交的东西；卡片底下的按钮打开对应的页面。以后双击桌面上的“窝伴”图标也能打开。
+点一下桌宠，就能看到接下来 7 天要交的东西；卡片底下的按钮打开对应的页面。以后双击桌面上的“安伴”图标也能打开。
 
 | 想做什么 | 点哪里 |
 | --- | --- |
@@ -48,7 +48,7 @@
 
 <img src="docs/screenshots/desk-search.png" alt="搜索结果：文件名、课件正文和 Ed 帖子里的结果，课件标着第几页">
 
-它只读取，**不能**交作业、做测验或在 Ed 上发帖，这些要自己去网页上操作。唯一能替你做的是考勤签到，而且要你核对以后自己点确认。带 ↗ 的按钮和链接会打开原来的网站：Moodle、OnTrack 和考勤开在窝伴自己的窗口里，已经登录好；别的网站开在你平时的浏览器里，第一次可能要登录一次。
+它只读取，**不能**交作业、做测验或在 Ed 上发帖，这些要自己去网页上操作。唯一能替你做的是考勤签到，而且要你核对以后自己点确认。带 ↗ 的按钮和链接会打开原来的网站：Moodle、OnTrack 和考勤开在安伴自己的窗口里，已经登录好；别的网站开在你平时的浏览器里，第一次可能要登录一次。
 
 ### 它什么时候会说话
 
@@ -58,13 +58,13 @@
 - 你发的或关注的帖子有新回复
 - Moodle 登录过期，点一下就能重新登录
 - 连接以后：今天上过的课还没签到、OnTrack 上有任务要重交、导师有新留言
-- 窝伴有新版本
+- 安伴有新版本
 
 除了草稿，每件事只说一次。电脑开着、桌宠也开着的时候它才能提醒。夜里只提醒 3 小时内截止的和刚过截止的草稿，Windows 上有软件全屏时它会自己躲起来。最小化的时候，提醒会变成 Windows 的通知。
 
 ### 形象和动作
 
-右键它，点**形象和动作**。可以选袋熊、考拉、小企鹅、凤头鹦鹉、袋鼠、针鼹或者橘猫，点一个，桌面上的马上跟着换。
+右键它，点**形象和动作**。可以选袋熊、考拉、小企鹅、凤头鹦鹉、袋鼠、针鼹或者橘猫，点一个，桌面上的马上跟着换，图标也一起换。
 
 它会 17 个动作，分成学习、运动、音乐、吃喝、玩耍、休息、打招呼和走动八组。点一个就做给你看，不喜欢的那一组可以关掉。平时它隔一两分钟自己做一个，有东西 24 小时内要交时只陪你学习。夜里它睡觉，你说了今天别打扰，它也安静待着。
 
@@ -86,7 +86,7 @@
 
 <img src="docs/screenshots/desk-ontrack.png" alt="OnTrack 页：要处理的任务在最前面，下面每门课一个文件夹">
 
-连接邮箱时，Google 会说“尚未验证此应用”。因为窝伴还没有经过 Google 的审核。应用名应该是**窝伴 Woban**，写的是别的名字就不要继续。审核通过以前，Google 一共只让 100 个人连接邮箱；轮不到的话，别的功能照样能用。你的邮件直接从 Google 读，不存到电脑上。愿意继续就点**高级**（Advanced），再点最下面的**转至 窝伴 Woban（不安全）**。在 AI 软件里也接了窝伴的话，那边也能读到这里连接的内容。不想用了，点**管理**，再点**断开连接**，这台电脑上的登录和内容就会删掉。
+连接邮箱时，Google 会说“尚未验证此应用”。因为安伴还没有经过 Google 的审核。应用名应该是**安伴 Anban**，或者它以前的名字**窝伴 Woban**；写的是别的名字就不要继续。审核通过以前，Google 一共只让 100 个人连接邮箱；轮不到的话，别的功能照样能用。你的邮件直接从 Google 读，不存到电脑上。愿意继续就点**高级**（Advanced），再点最下面的**转至 …（不安全）**。在 AI 软件里也接了安伴的话，那边也能读到这里连接的内容。不想用了，点**管理**，再点**断开连接**，这台电脑上的登录和内容就会删掉。
 
 ## 接进 AI
 
@@ -115,11 +115,12 @@
 
 | 情况 | 怎么办 |
 | --- | --- |
+| Mac 上登录窗口一打开就关闭 | 先更新安伴。如果手动设置过浏览器路径，检查它是否指向应用包里的可执行文件，例如 `Google Chrome.app/Contents/MacOS/Google Chrome`。指向这个文件的软链接也可以用 |
 | Moodle 登录过期 | 点桌宠，再点**登录 Moodle** |
-| 又要过 Okta Verify | 学校的登录过几个小时就会结束，比如隔了一晚上。在窝伴的登录窗口里登录一次，Moodle、OnTrack 和考勤就都能用，那里的“保持登录”不要取消。平时的浏览器里要另外登录，所以让学校网页开在**窝伴的窗口**里（在**设置**里选） |
+| 又要过 Okta Verify | 学校的登录过几个小时就会结束，比如隔了一晚上。在安伴的登录窗口里登录一次，Moodle、OnTrack 和考勤就都能用，那里的“保持登录”不要取消。平时的浏览器里要另外登录，所以让学校网页开在**安伴的窗口**里（在**设置**里选） |
 | Ed 令牌失效，或想换一个 | **设置**里点**换令牌** |
-| 桌宠不见了 | 双击桌面上的“窝伴”。在**设置**里打开**开机时出现**，以后电脑一开它就在 |
-| “智能应用控制”拦下了安装文件，没有“仍要运行”可点 | 有些新的 Windows 11 电脑会拦下从网上下载的这类文件。右键下载的 `Woban.zip`，选“属性”，勾上“解除锁定”，再重新解压一次。我们手边没有这样的电脑可以试，还是不行请告诉我们 |
+| 桌宠不见了 | 双击桌面上的“安伴”。在**设置**里打开**开机时出现**，以后电脑一开它就在 |
+| “智能应用控制”拦下了安装文件，没有“仍要运行”可点 | 有些新的 Windows 11 电脑会拦下从网上下载的这类文件。右键下载的 `Anban.zip`，选“属性”，勾上“解除锁定”，再重新解压一次。我们手边没有这样的电脑可以试，还是不行请告诉我们 |
 | 双击安装后说程序正在用 | 完全退出 Claude 等连着它的软件（Windows 在右下角托盘图标上右键退出），再双击一次 |
 | 搜不到某个文件 | 先同步一次。扫描版 PDF 和超过 30 MB 的文件（压缩包除外）不能搜内容；只写在 Moodle 或 Ed 网页上的文字不会存下来，要去网页上找；超过大小上限的文件不会下载，可以在**设置**里调高 |
 
@@ -129,7 +130,7 @@
 
 有新版本时桌宠会告诉你。在卡片、**设置**或者图标的菜单里点**更新**，一两分钟装好，它会自己重新打开。数据、登录、桌宠的名字和形象都会保留；万一没装成，原来的版本照常能用。想马上看有没有新的，点**设置**里的**检查更新**。
 
-新版本来自这个项目的 [Releases](https://github.com/XINXIAO-project/Monash-moodle/releases) 页。也可以自己更新：重新下载 [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip)，解压后打开里面对应你的系统的 `Install` 文件。
+新版本来自这个项目的 [Releases](https://github.com/XINXIAO-project/Monash-moodle/releases) 页。也可以自己更新：重新下载 [Anban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Anban.zip)，解压后打开里面对应你的系统的 `Install` 文件。
 
 卸载：打开下载的那个文件夹里的 `Uninstall-Windows`、`Uninstall-Mac` 或 `Uninstall-Linux`（文件夹删掉了就再下载一次），它会先问要不要连课件和登录一起删掉。安装时用的小程序 uv 会留着，别的软件可能也在用。
 
@@ -147,11 +148,17 @@
 | `monash export FIT2102` | 把整门课的资料打包成一个 zip；想要文件夹就加 `--dir` |
 | `monash semester` | 本周视图；加 `--ics 文件名.ics` 导出日历 |
 | `monash config` | 全部设置，比如 `monash config skip_types images,audio` 不下载图片和音频 |
-| `monash move D:\Woban` | 把所有数据搬到别的盘（先关掉桌宠和 AI 软件） |
+| `monash move D:\Anban` | 把所有数据搬到别的盘（先关掉桌宠和 AI 软件） |
 | `monash keepalive install` | 桌宠没开时也保持 Moodle 登录 |
 | `monash connect codex` | 接进 AI 软件：`codex`、`cursor`、`vscode`、`windsurf`、`gemini`、`hermes` |
 | `monash doctor` | 体检 |
 | `monash help` | 全部能做的事和示例问法 |
+
+`monash ed new FIT2102` 会记住这门课的阅读进度，再运行一次就能接着看。全部课程的列表单独记录进度。加 `--peek` 只预览，加 `--since 7d` 回看最近一周，两种方式都不会改变进度。
+
+AI 软件通过 MCP 共用另一份阅读进度。`list_ed_updates` 每页最多列出 100 个新帖和 100 个有新回复的旧帖。预览太长时，`omitted_replies` 表示这一帖省略的回复数。将帖子的 `ref` 传给 `read_ed_thread` 就能继续读。
+
+不用 Ed 时，运行 `monash config use_ed false` 可以停用 Ed 同步和账号检查。待办刷新后会隐藏 Ed 的内容。令牌和已下载的文件会留在电脑上，运行 `monash config use_ed true` 可恢复使用。
 
 直接用命令安装，需要 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和 [git](https://git-scm.com/downloads)：
 
@@ -167,7 +174,7 @@ monash uninstall
 uv tool uninstall woban
 ```
 
-> **别装错来源。** 只从这个仓库安装。我们没有在 PyPI 或别的地方发布窝伴。
+> **别装错来源。** 只从这个仓库安装。我们没有在 PyPI 或别的地方发布安伴。
 
 ### 同一个课号在 Ed 上有好几门课
 
@@ -215,10 +222,13 @@ monash media
 ```bash
 uv sync
 uv run pytest -q
+uv run --with mypy==2.4.1 python scripts/mypy_ratchet.py
 uvx ruff@0.6.9 check src tests
 ```
 
 测试不联网，用的都是编的数据。自己试的时候把 `WOBAN_HOME` 指到一个空文件夹，免得动到真实数据。规则见 [AGENTS.md](AGENTS.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)，代码结构见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，每一版改了什么见 [CHANGELOG.md](CHANGELOG.md)。
+
+`tests/test_mac_lifecycle.py` 用模拟的系统调用在各平台检查 macOS 资源清理。`tests/test_tray_mac.py` 需要 Mac 桌面来验证真实的菜单栏和窗口。能找到 `plutil` 时会检查启动配置。账号目录测试在 Windows 上使用真实的目录联接，在 POSIX 系统上使用符号链接。测试也会检查登录窗口仍在使用或确认期间会话列表变化时，清理是否会停止。
 
 ## 许可
 

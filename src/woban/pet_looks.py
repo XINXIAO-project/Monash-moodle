@@ -220,7 +220,7 @@ def _feet(g: Grid, p: Pose, spots: tuple[int, ...], colour: str, y: int = 23, h:
 # ---------------------------------------------------------------- 形象
 
 def wombat(g: Grid, p: Pose) -> None:
-    """袋熊，戴学士帽。窝伴的名字就是从它来的，第一次打开的是它。"""
+    """袋熊，戴学士帽。第一次打开的是它。"""
     fur, shade, light, ear = "#a07a63", "#80604e", "#c7a58c", "#d98b8b"
     t, x0 = p.top, p.head
     _arms(g, p, fur, shade, -1)

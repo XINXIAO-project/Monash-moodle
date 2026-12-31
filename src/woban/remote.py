@@ -294,6 +294,7 @@ def _choices(form: dict) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "monash-mcp/" + __version__
+    server: ThreadingHTTPServer
     con: sqlite3.Connection  # 由 make_server 设置
     lock: threading.RLock
 
@@ -347,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
             self._post()
 
     def _origin_ok(self) -> bool:
-        port = self.server.server_address[1]
+        port = self.server.server_port
         allowed = {urllib.parse.urlsplit(PUBLIC_URL).netloc,
                    f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         origin = self.headers.get("Origin")

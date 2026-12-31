@@ -31,6 +31,7 @@ from . import htmlmd, moodle_content
 from .moodlelib import (BASE_URL, FILES_DIR, HOST, DownloadSkipped, MoodleClient, collect_links,
                         filename_from, get_state, is_attachment, now_iso, set_state)
 from .paths import keep_pages, load_settings
+from .timestamps import stamp as _ts
 
 WEEK_RE = re.compile(r"^\s*week\s*0*(\d+)\b\s*[-:–—]?\s*(.*)$", re.I)
 CODE_RE = re.compile(r"\b([A-Z]{3}\d{4})\b")
@@ -60,7 +61,7 @@ RECENT_DAYS = 14                 # 这些天里来过新文件的活动每次都
 ASSETS = "assets"                # 页面里的图片放在课程目录的 assets/，按内容哈希命名，相同的只存一份
 
 
-def clean(text: str) -> str:
+def clean(text: str | None) -> str:
     return " ".join(html.unescape(text or "").split())
 
 
@@ -133,7 +134,7 @@ def _mb(size: int | None) -> str:
 
 
 def course_code(course: dict) -> str | None:
-    m = CODE_RE.search(clean(course.get("fullname", ""))) or CODE_RE.search(course.get("shortname", ""))
+    m = CODE_RE.search(clean(course.get("fullname"))) or CODE_RE.search(course.get("shortname") or "")
     return m.group(1) if m else None
 
 
@@ -1013,14 +1014,6 @@ def _content_length(resp) -> int | None:
     except (TypeError, ValueError):
         return None
     return n if n >= 0 else None
-
-
-def _ts(iso: str | None) -> float:
-    from datetime import datetime
-    try:
-        return datetime.fromisoformat(iso).timestamp()
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _zip_parts(name: str) -> list[str]:

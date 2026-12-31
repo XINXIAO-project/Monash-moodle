@@ -91,6 +91,18 @@ def test_todo_without_ed(tmp_path, monkeypatch):
     assert out["ed_lessons"] == [] and any("还没同步过 Ed" in n for n in out["notes"])
 
 
+def test_todo_hides_old_ed_cache_until_enabled_again(tmp_path, monkeypatch):
+    ed_db(tmp_path / "ed.db")
+    monkeypatch.setattr(todo, "ED_DB", tmp_path / "ed.db")
+    monkeypatch.setattr(todo.F, "load_calendar_url", lambda: None)
+    monkeypatch.setenv("WOBAN_USE_ED", "false")
+    out = todo.build(None, [])
+    assert not (out["ed_lessons"] or out["announcements"] or out["ed_unread_replies"])
+    assert not any("Ed" in note for note in out["notes"])
+    monkeypatch.setenv("WOBAN_USE_ED", "true")
+    assert todo.build(None, [])["announcements"][0]["ref"] == "FIT2109#402"
+
+
 def test_todo_empty_ed_db_still_says_ed_not_synced(tmp_path, monkeypatch):
     # 没设令牌时查一下 Ed 也会建出空的 ed.db；待办不能因此就不提醒 Ed 还没同步
     from woban import edlib
@@ -103,6 +115,9 @@ def test_todo_empty_ed_db_still_says_ed_not_synced(tmp_path, monkeypatch):
 
 
 class OfflineClient:
+    def courses(self):
+        raise ConnectionError("offline")
+
     def call(self, *a, **k):
         from woban.moodlelib import MoodleError
         raise MoodleError("GET /my/courses.php -> 503")
@@ -119,6 +134,47 @@ def test_todo_keeps_ed_parts_when_moodle_is_unreachable(tmp_path, monkeypatch):
     assert out["due"] == [] and out["possibly_missing"] == []
     assert [a["ref"] for a in out["announcements"]] == ["FIT2109#402"]      # Ed 部分照常
     assert sum("连不上 Moodle" in n for n in out["notes"]) == 2
+
+
+def test_utc_timestamps_in_ed_and_moodle_are_the_same_on_python_310(monkeypatch):
+    from woban import cli_ed, edquery, output, pet_alerts
+    monkeypatch.setenv("WOBAN_TIMEZONE", "Asia/Kuala_Lumpur")
+    old = "2026-10-01T03:30:00Z"
+    newer = "2026-10-01T03:30:00.1234567Z"
+    stamp = datetime(2026, 10, 1, 3, 30, tzinfo=timezone.utc).timestamp()
+    assert output.local_time(old, "%H:%M") == "11:30"
+    assert output.local_time(newer, "%H:%M") == "11:30"
+    assert cli_ed._when(old) == cli_ed._when(old[:-1] + "+00:00")
+    assert todo.F._posted([{"datetime": old}]) == (old, stamp)
+    assert pet_alerts.stamp(old) == stamp
+    assert edquery.parse_since(newer) == old[:-1] + "+00:00"
+    assert todo.by_time([{"time": old}, {"time": newer}])[0]["time"] == newer
+    data = {"ed_unread_replies": [{"last": old}, {"last": newer, "mine_or_watched": True}]}
+    recent, older = pet_alerts.replies(data, stamp + 8 * 86400)
+    assert [r["last"] for r in recent] == [newer] and older == [{"last": old}]
+
+
+def test_course_listing_failure_keeps_local_todo_in_cli_and_mcp(tmp_path, monkeypatch, capsys):
+    from woban import cli, mcp_server
+    ed_db(tmp_path / "ed.db")
+    monkeypatch.setattr(todo, "ED_DB", tmp_path / "ed.db")
+    monkeypatch.setattr(cli, "MoodleClient", OfflineClient)
+    monkeypatch.setattr(mcp_server, "_client_or_none", OfflineClient)
+    for command in ("todo", "semester"):
+        assert cli.main([command, "--json"]) == 0
+        view = json.loads(capsys.readouterr().out)
+        assert view["announcements"][0]["ref"] == "FIT2109#402"
+        assert any("课程列表" in n for n in view["notes"])
+    out = mcp_server.study_todo()
+    assert out["ed_lessons"] and out["ed_unread_replies"]
+    assert out["due_known"] is False and out["drafts_known"] is False
+    assert not any("没登录" in note for note in out["notes"])
+
+    # 只有课程接口故障，日历还可以读取。
+    monkeypatch.setattr(todo.F, "due", lambda *a, **kw: [{"id": 1, "overdue": False}])
+    out = mcp_server.study_todo()
+    assert out["due"] == [{"id": 1, "overdue": False}] and not out["drafts_known"]
+    assert any("课程列表" in n for n in out["notes"])
 
 
 class OddClient(MoodleClient):

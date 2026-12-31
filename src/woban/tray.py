@@ -2,7 +2,7 @@
 
     Windows  任务栏右下角，收在“显示隐藏的图标”里（tray_windows.py）
     macOS    屏幕顶上的菜单栏（tray_mac.py）
-    Linux    面板里；桌面不支持的话（比如没装扩展的 GNOME），从应用列表里点窝伴也能叫回来（tray_linux.py）
+    Linux    面板里；桌面不支持的话（比如没装扩展的 GNOME），从应用列表里点安伴也能叫回来（tray_linux.py）
 
 用户点了什么，只往 put 里放一个词：点图标是 "open"，点通知是 "note"，菜单里是那一项自己的词。
 由桌宠的线程去做，图标那边不碰 tkinter。

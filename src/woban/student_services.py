@@ -179,15 +179,15 @@ def perform(kind, payload, scopes):
             raise service_actions.Rejected("ontrack.write is required")
         from . import ontrack
 
-        client = ontrack.OnTrackClient()
-        if client.base_url != payload["base_url"] or client.session["username"] != payload["account"]:
+        ontrack_client = ontrack.OnTrackClient()
+        if ontrack_client.base_url != payload["base_url"] or ontrack_client.session["username"] != payload["account"]:
             raise service_actions.Rejected("OnTrack account changed; prepare again")
         if kind == "ontrack.chat_read":
-            return client.task_comments(payload["project_id"], payload["task_definition_id"])
+            return ontrack_client.task_comments(payload["project_id"], payload["task_definition_id"])
         if kind == "ontrack.chat_send":
-            return client.add_task_comment(payload["project_id"], payload["task_definition_id"], payload["message"])
+            return ontrack_client.add_task_comment(payload["project_id"], payload["task_definition_id"], payload["message"])
         if kind == "ontrack.task_state":
-            return client.update_task_state(payload["project_id"], payload["task_definition_id"], payload["state"])
+            return ontrack_client.update_task_state(payload["project_id"], payload["task_definition_id"], payload["state"])
     raise ValueError("Unsupported action")
 
 

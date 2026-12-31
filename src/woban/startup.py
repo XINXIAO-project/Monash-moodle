@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import shortcut
-from .desk_pages import NAMES
+from .desk_pages import NAMES, OLD_NAMES
 from .keepalive_service import _platform, system_lang, windowless
 from .paths import DATA_DIR, HOME
 
@@ -52,7 +53,7 @@ def _folder() -> Path | None:
 
 
 def places() -> list[Path]:
-    """这一份的启动项。第一个是现在用的；Windows 上文件名就是用户看到的名字，换过系统语言的话，旧名字的也要认得。
+    """这一份的启动项。第一个是现在用的；Windows 上文件名就是用户看到的名字，换过系统语言的、程序改名以前的也要认得。
 
     指定了别的数据目录的那一份，名字里带上目录名，不和平常装的那一份抢同一个位置。
     """
@@ -61,7 +62,8 @@ def places() -> list[Path]:
         return []
     if _platform() == "windows":
         now = system_lang()
-        return [folder / f"{' '.join(filter(None, (NAMES[lang], more)))}.lnk" for lang in sorted(NAMES, key=lambda lang: lang != now)]
+        return [folder / f"{' '.join(filter(None, (names[lang], more)))}.lnk"
+                for names in (NAMES, OLD_NAMES) for lang in sorted(names, key=lambda lang: lang != now)]
     if _platform() == "mac":
         return [folder / f"{'.'.join(filter(None, (LABEL, more)))}.plist"]
     return [folder / f"{'-'.join(filter(None, ('woban', more)))}.desktop"]
@@ -125,6 +127,30 @@ def _forget_switch(path: Path) -> None:
         pass
 
 
+def _copy_switch(path: Path, new: Path) -> None:
+    """任务管理器按文件名记着用户的选择。启动项改名以前先照抄一份，不然关掉了的会自己打开。"""
+    reg = _winreg()
+    try:
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, SWITCHES, 0, reg.KEY_QUERY_VALUE | reg.KEY_SET_VALUE) as key:
+            value, kind = reg.QueryValueEx(key, path.name)
+            reg.SetValueEx(key, new.name, 0, kind, value)
+    except FileNotFoundError:                     # 没有记着，就是开着
+        pass
+
+
+def _rename() -> None:
+    """启动项还叫程序以前的名字的，换成现在的。苹果上的文件名里没有这个名字。"""
+    here = places()
+    if _platform() == "windows":
+        for path, new in zip(here[len(NAMES):], here):
+            if path.exists() and not new.exists():
+                _copy_switch(path, new)
+                path.rename(new)
+                _forget_switch(path)
+    elif _platform() == "other":
+        shortcut._rename(here[0], here[0])
+
+
 # ---------------------------------------------------------------- 开、关
 
 def is_on() -> bool:
@@ -156,10 +182,13 @@ def turn(on: bool) -> str:
 
 
 def refresh() -> None:
-    """桌宠每次打开时看一眼：换过 Python、搬过数据以后，图标和启动项里写的还是旧位置，照现在的重写。
+    """桌宠每次打开时看一眼：换过 Python、搬过数据以后，图标和启动项里写的还是旧位置，照现在的重写。程序改过的名字也在这里换。
 
     用户在系统里关掉了的，重写以后也还是关着；Linux 的这个开关就写在那个文件里，所以不去动它。
     """
+    shortcut.rename()
+    with contextlib.suppress(OSError):            # 不让改名的话，旧名字的照样能用
+        _rename()
     now = json.dumps([shortcut.command(), command(), str(HOME)], ensure_ascii=False)
     try:
         if MADE.exists() and MADE.read_text(encoding="utf-8") == now:

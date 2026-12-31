@@ -18,8 +18,8 @@ class Shape:
         application.declare_class_property("sharedApplication")
         name, root_name = "woban-shape", root.title()            # 靠标题认出哪个是它
         root.title(name)
-        root.update_idletasks()
         try:
+            root.update_idletasks()
             self.window = next(w for w in application.sharedApplication.windows if str(w.title) == name)
         finally:
             root.title(root_name)
@@ -42,7 +42,11 @@ class Shape:
         from rubicon.objc.runtime import send_message
         height = self.view.frame.size.height                     # 苹果的纵坐标从下往上数
         path = self.cg.CGPathCreateMutable()
-        for x, y, wide, high in rows:
-            self.cg.CGPathAddRect(path, None, CGRect(CGPoint(x, height - y - high), CGSize(wide, high)))
-        send_message(self.mask, "setPath:", path, restype=None, argtypes=[c_void_p])
-        self.cg.CGPathRelease(path)
+        if not path:
+            raise MemoryError("无法分配桌宠窗口的裁剪路径")
+        try:
+            for x, y, wide, high in rows:
+                self.cg.CGPathAddRect(path, None, CGRect(CGPoint(x, height - y - high), CGSize(wide, high)))
+            send_message(self.mask, "setPath:", path, restype=None, argtypes=[c_void_p])
+        finally:
+            self.cg.CGPathRelease(path)

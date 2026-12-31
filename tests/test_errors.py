@@ -35,7 +35,7 @@ def test_an_error_is_noted_once_and_without_tokens(log):
     for _ in range(3):
         noted(f"GET {Path.home() / 'x'}?sesskey=abc123&token=s3cret failed")
     text = log.read_text(encoding="utf-8")
-    assert text.count(errors.MARK) == 1 and "in fail" in text and "Woban" in text
+    assert text.count(errors.MARK) == 1 and "in fail" in text and "Anban" in text
     assert "abc123" not in text and "s3cret" not in text
     assert str(Path.home()) not in text and "~" in text                  # 打不开时会请用户把这个文件贴到公开的 Issues 里
     assert "in fail" in errors.recent()

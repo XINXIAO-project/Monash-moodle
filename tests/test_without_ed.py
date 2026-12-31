@@ -43,3 +43,57 @@ def test_doctor_does_not_fail_on_a_missing_ed_token_when_ed_is_off(monkeypatch):
     assert doctor.check_ed()["status"] == doctor.FAIL
     monkeypatch.setattr(doctor, "load_settings", lambda: {"use_ed": False})
     assert doctor.check_ed()["status"] == doctor.OK
+
+
+def test_disabled_ed_with_a_saved_token_skips_sync_and_checks(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from woban import doctor_deep, edlib
+    monkeypatch.setenv("WOBAN_USE_ED", "false")
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(jobs, "have_ed_token", lambda: True)
+    ed_sync = Mock(return_value={})
+    monkeypatch.setattr(jobs, "sync_ed", ed_sync)
+    monkeypatch.setattr(jobs, "sync_moodle", lambda *a, **kw: {"courses": ["ABC1000"]})
+    monkeypatch.setattr(jobs.content_index, "index", lambda *a, **kw: {})
+    client = Mock()
+    monkeypatch.setattr(edlib, "EdClient", client)
+    for retry in (False, True):
+        jobs.write_status({"errors": {"ed": "old error"}, "ed": {"failed": 1}})
+        status = jobs.sync_all(log=lambda *_: None, retry_failed=retry)
+        assert status["sync_state"] == "complete" and not status["errors"]
+        assert not status.get("ed", {}).get("failed")
+    ed_sync.assert_not_called()
+    assert doctor.check_ed()["status"] == doctor.OK
+    assert doctor_deep.deep_ed(None)["status"] == doctor.OK
+    client.assert_not_called()
+
+
+def test_recording_sync_respects_ed_setting_and_special_characters_in_paths(tmp_path, monkeypatch):
+    from woban import edlib, recordings
+    from contextlib import closing
+    path = tmp_path / "course #1" / "ed.db"
+    with closing(edlib.db_connect(path)) as db:
+        db.execute("INSERT INTO courses (id,code,tracked) VALUES (7,'FIT2102',1)")
+        db.execute("INSERT INTO threads (id,course_id,number,title,body) VALUES (1,7,1,'Week 1 Recording','https://youtu.be/abcdefghijk')")
+        db.commit()
+    monkeypatch.setattr(recordings, "ED_DB", path)
+    calls = []
+    monkeypatch.setattr(recordings, "_ed_raw", calls.append)
+    monkeypatch.setenv("WOBAN_USE_ED", "false")
+    assert recordings.ed_recordings() == [] and not calls
+    monkeypatch.setenv("WOBAN_USE_ED", "true")
+    assert len(recordings.ed_recordings()) == 1 and calls == [1]
+
+
+def test_setup_no_ed_takes_priority_over_a_saved_token(monkeypatch):
+    from woban import cli, browser_login, location
+    saved = {}
+    monkeypatch.setattr(cli, "save_settings", saved.update)
+    monkeypatch.setattr(cli, "load_settings", lambda: {"materials_only": True})
+    monkeypatch.setattr(jobs, "have_ed_token", lambda: True)
+    monkeypatch.setattr(location, "first_run", lambda: False)
+    monkeypatch.setattr(browser_login, "session_ok", lambda: True)
+    monkeypatch.setattr(cli, "choose_courses", lambda **kw: None)
+    monkeypatch.setattr(cli, "_yes", lambda *a, **kw: False)
+    cli.cmd_setup(cli.build_parser().parse_args(["setup", "--no-ed"]))
+    assert saved == {"use_ed": False}

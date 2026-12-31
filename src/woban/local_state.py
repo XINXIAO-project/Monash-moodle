@@ -3,9 +3,15 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 
 @contextlib.contextmanager
@@ -15,12 +21,10 @@ def file_lock(path: Path, timeout: float = 10):
         end = time.monotonic() + timeout
         while True:
             try:
-                if os.name == "nt":
-                    import msvcrt
+                if sys.platform == "win32":
                     f.seek(0)
                     msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
                 else:
-                    import fcntl
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
@@ -30,19 +34,19 @@ def file_lock(path: Path, timeout: float = 10):
         try:
             yield
         finally:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 f.seek(0)
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def atomic_write(path: Path, text: str) -> None:
+def atomic_write(path: Path, text: str, *, newline: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
             f.write(text)
         _replace(tmp, path)
     finally:

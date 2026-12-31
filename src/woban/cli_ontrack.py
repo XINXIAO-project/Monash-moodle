@@ -88,16 +88,16 @@ def run(args) -> int:
                     print(f"  ! {err}", file=sys.stderr)
             return EXIT_OK
         if cmd in ("courses", "units", "projects"):
-            data = ontrack.OnTrackClient().projects(include_inactive=args.include_inactive)
+            projects = ontrack.OnTrackClient().projects(include_inactive=args.include_inactive)
             if want_json(args):
-                emit_json(data)
+                emit_json(projects)
             else:
                 rows = [{
                     "id": p["id"],
                     "code": p["unit"]["code"],
                     "name": p["unit"]["name"],
                     "target": ontrack.grade_label(p.get("target_grade"), []),
-                } for p in data]
+                } for p in projects]
                 table(rows, [("id", "项目ID", 8), ("code", "课程", 12), ("name", "名称", 45), ("target", "目标等级", 16)])
             return EXIT_OK
         if cmd == "show":
@@ -157,11 +157,11 @@ def run(args) -> int:
         if cmd == "chat-send":
             return _cmd_chat_send(args)
         if cmd == "roles":
-            rows = ontrack.OnTrackClient().roles(active_only=not args.all)
+            roles = ontrack.OnTrackClient().roles(active_only=not args.all)
             if want_json(args):
-                emit_json(rows)
+                emit_json(roles)
             else:
-                flat = [{"id": r["id"], "role": r["role"], "code": r["unit"]["code"], "name": r["unit"]["name"]} for r in rows]
+                flat = [{"id": r["id"], "role": r["role"], "code": r["unit"]["code"], "name": r["unit"]["name"]} for r in roles]
                 table(flat, [("id", "ID", 8), ("role", "角色", 16), ("code", "课程", 12), ("name", "名称", 45)])
             return EXIT_OK
         raise ValueError(f"未知 ontrack 子命令：{cmd}")
@@ -294,16 +294,15 @@ def _cmd_doctor(args) -> int:
 def _cmd_get(args) -> int:
     cl = ontrack.OnTrackClient()
     pid = ontrack.resolve_project_id(cl, args.unit)
+    task: dict[str, str] = {}
     if not args.task:
-        archive = cl.download_unit_resources(pid)
-        target = Path(args.to) if args.to else Path.cwd() / archive["filename"]
-        if target.is_dir():
-            target = target / archive["filename"]
-        saved = ontrack.save_download(target, archive["bytes"], force=args.force)
-        res = {"kind": "unit_resources", "project_id": pid, "path": str(saved), "bytes": len(archive["bytes"])}
+        dl = cl.download_unit_resources(pid)
+        default_name = dl["filename"]
+        kind = "unit_resources"
     else:
         snap = ontrack.project_snapshot(cl, pid)
         row, td = ontrack.select_task(snap, args.task)
+        task["task"] = row["abbreviation"]
         if args.resources:
             if td.get("has_task_resources") is False:
                 raise ontrack.OnTrackError(f"任务 {row['abbreviation']} 没有额外资源压缩包")
@@ -316,15 +315,15 @@ def _cmd_get(args) -> int:
             dl = cl.download_task_sheet(snap["unit"]["id"], td["id"])
             default_name = f"{ontrack._safe_filename(snap['unit']['code'])}-{ontrack._safe_filename(row['abbreviation'])}.pdf"
             kind = "task_sheet"
-        target = Path(args.to) if args.to else Path.cwd() / default_name
-        if target.is_dir():
-            target = target / default_name
-        saved = ontrack.save_download(target, dl["bytes"], force=args.force)
-        res = {"kind": kind, "project_id": pid, "task": row["abbreviation"], "path": str(saved), "bytes": len(dl["bytes"])}
+    target = Path(args.to) if args.to else Path.cwd() / default_name
+    if target.is_dir():
+        target = target / default_name
+    saved = ontrack.save_download(target, dl["bytes"], force=args.force)
+    size = len(dl["bytes"])
     if want_json(args):
-        emit_json(res)
+        emit_json({"kind": kind, "project_id": pid, **task, "path": str(saved), "bytes": size})
     else:
-        print(f"↓ {res['path']} ({res['bytes'] / 1024:.1f} KiB)")
+        print(f"↓ {saved} ({size / 1024:.1f} KiB)")
     return 0
 
 

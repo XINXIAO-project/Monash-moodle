@@ -11,7 +11,7 @@ GitHub may warn that `src/woban/google_client.json` holds a secret. It does not 
 1. Raise `__version__` in `src/woban/__init__.py` and add a `## <version>` section to `CHANGELOG.md`.
 2. Write what changed for users in `notice.json` in the repo root: `version`, a short `zh` and `en` (500 characters at most each, the pet shows the first 140) and `important` (`true` says "important update"). The note is only shown when its `version` is the released one. Without it the text of the GitHub release is used.
 3. Get the change onto `main`.
-4. If the pet, the installers or the update changed, choose **Actions → desktop → Run workflow** first. It unpacks the same `Woban.zip` that people download, installs, uses, updates and uninstalls the pet on four desktops: Windows, Windows on an ARM computer, a Mac and Linux. Look at its pictures.
+4. If the pet, the installers or the update changed, choose **Actions → desktop → Run workflow** first. It unpacks the same `Anban.zip` that people download, installs, uses, updates and uninstalls the pet on four desktops: Windows, Windows on an ARM computer, a Mac and Linux. Look at its pictures.
 5. On GitHub choose **Actions → release → Run workflow**. No terminal is needed. Pushing a tag does the same:
 
    ```bash
@@ -21,7 +21,7 @@ GitHub may warn that `src/woban/google_client.json` holds a secret. It does not 
 
    Push that one tag by name, never with `--tags`: an old or stray tag in your clone with a higher number would be offered to everyone as a newer version.
 
-The workflow stops before publishing if the tag and `__version__` differ, the changelog has no section for the version, the commit is not on `main`, that version is already out, or a test, the package check or the clean-venv smoke test fails. Otherwise it creates the release with the changelog section as its text and attaches `Woban.zip`, which the download links in both READMEs open.
+The workflow stops before publishing if the tag and `__version__` differ, the changelog has no section for the version, the commit is not on `main`, that version is already out, or a test, the package check or the clean-venv smoke test fails. Otherwise it creates the release with the changelog section as its text and attaches `Anban.zip`, which the download links in both READMEs open, and the same file as `Woban.zip`, for links from before the new name.
 
 Publishing by hand under **Releases → Draft a new release** also works, with `v` and the version as the tag. Installed copies then see it at once, before the tests have run, so use the workflow when you can. The tag must equal `__version__`: a copy refuses to install a release that contains another version.
 
@@ -37,5 +37,5 @@ Tags with a suffix, such as `v1.1.0-beta`, and releases marked as pre-release ar
 | Script | Runs in | Checks |
 | --- | --- | --- |
 | `scripts/check_dist.py dist <version>` | every PR, release | one wheel and one sdist with the right version; every module in `src/` is in the wheel; no `__pycache__`, tests, databases, cookies, tokens or `.env` files; the `monash` entry point and README are in the metadata |
-| `scripts/release_files.py zip <file>`, `notes <version>` | desktop, release | makes `Woban.zip` from the commit, with only the files that installing needs, and the text of the release |
+| `scripts/release_files.py zip <file>`, `notes <version>` | desktop, release | makes `Anban.zip` from the commit, with only the files that installing needs, and the text of the release |
 | `scripts/smoke_test.py <monash> <version>` | every PR, release (built wheel) | `monash --version` and `monash help` work; `monash mcp` answers `initialize`, `tools/list` and `prompts/list`, every listed tool has a description and input schema, and notifications get no reply. It uses an empty temporary data folder, so it needs no login and no network. |

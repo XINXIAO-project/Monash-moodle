@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.6",
   "important": false,
-  "zh": "全新的窝伴：桌面上的小动物帮你看待办、找课件、搜知识点、查成绩，全程用鼠标，更新也只要点一下。",
-  "en": "Woban is here: a pet on your desktop for due dates, course files, search and marks, all by mouse, with one-click updates."
+  "zh": "窝伴改名叫安伴了。图标和窗口上的名字会自己换好，数据、登录和设置都不变。图标也会跟着你选的形象变。",
+  "en": "Woban is now called Anban. Icons and windows change by themselves, and your data and sign-ins stay. The icon now looks like your pet."
 }

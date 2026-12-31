@@ -30,7 +30,7 @@ body:
     id: doctor
     attributes:
       label: Detailed report / 详细报告
-      description: "In the window: Settings → Check for problems → Check → Make a detailed report → Copy. In a terminal: `monash doctor`. If Woban does not open at all, attach the file that its message names. / 窝伴的窗口里：设置 → 检查有没有问题 → 检查 → 生成详细报告 → 复制。完全打不开的话，附上提示里写的那个文件。"
+      description: "In the window: Settings → Check for problems → Check → Make a detailed report → Copy. In a terminal: `monash doctor`. If Anban does not open at all, attach the file that its message names. / 安伴的窗口里：设置 → 检查有没有问题 → 检查 → 生成详细报告 → 复制。完全打不开的话，附上提示里写的那个文件。"
       render: text
   - type: input
     id: unit

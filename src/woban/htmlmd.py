@@ -100,19 +100,14 @@ class _Converter:
     def inline_children(self, node) -> str:
         return "".join(self.inline(c) for c in node.children)
 
-    def children(self, node, depth: int = 0) -> str:
-        out, run = [], []
+    def children(self, node: htmldom.Node, depth: int = 0) -> str:
+        out = []
         for c in node.children:
             if isinstance(c, htmldom.Node) and (c.tag in BLOCK or c.tag == "img" and c.parent is node and
                                                  node.tag not in ("p", "a", "span")):
-                if run:
-                    out.append("".join(self.inline(r) for r in run))
-                    run = []
                 out.append(self.block(c, depth))
             else:
-                run.append(c)
-        if run:
-            out.append("".join(self.inline(r) for r in run))
+                out.append(self.inline(c))
         return "".join(out)
 
     def list_(self, node, depth: int) -> str:

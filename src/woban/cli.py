@@ -1,4 +1,4 @@
-"""monash：窝伴（Woban）的命令行。
+"""monash：安伴（Anban）的命令行。
 
     monash setup                 # 第一次用：登录 Ed 和 Moodle、选课、接进 Claude
     monash login                 # Moodle 登录过期了：打开专用登录窗口
@@ -43,15 +43,17 @@ import sys
 import urllib.error
 import webbrowser
 from pathlib import Path
+from typing import TypedDict
 
 from . import __version__, edlib, jobs
 from .browser_login import LoginBusy
 from .gmail import GmailAuthError, GmailError
 from . import features as F
 from .edlib import EdAuthError
+from .entry import setup_streams
 from .moodlelib import FILES_DIR, MoodleAuthError, MoodleClient, MoodleError, db_connect
 from .output import emit_json, local_time, relative, table, want_json
-from .paths import HOME, ensure_private_dir, load_settings, save_settings
+from .paths import HOME, ensure_private_dir, load_settings, numeric_setting, save_settings
 from .syncer import course_code, course_folder, write_links_md
 
 
@@ -123,7 +125,7 @@ def _pick(items: list[str], chosen: set[int], title: str) -> set[int] | None:
     ans = input("输入要跟踪的编号（空格分隔，如 1 3 4；直接回车保持不变）：").strip()
     if not ans:
         return None
-    out = set()
+    out: set[int] = set()
     for tok in ans.replace(",", " ").split():
         if "-" in tok and tok.replace("-", "").isdigit():
             a, b = tok.split("-", 1)
@@ -150,7 +152,7 @@ def choose_courses(interactive: bool = True) -> None:
         print("Moodle 跟踪：" + ("、".join(course_code(c) or course_folder(c) for c in courses if c["id"] in tracked) or "无"))
     except MoodleAuthError:
         print("（Moodle 没登录，先跳过 Moodle 选课）")
-    if not jobs.have_ed_token():
+    if not load_settings().get("use_ed", True) or not jobs.have_ed_token():
         return
     from . import edsync
     try:
@@ -195,7 +197,7 @@ def cmd_setup(args):
     from .paths import is_default_profile
     materials = load_settings().get("materials_only", False)
     if is_default_profile() and location.first_run():
-        print(f"窝伴 {__version__}\n")
+        print(f"安伴 {__version__}\n")
         choice = location.ask()
         if choice is not None:
             ensure_private_dir(choice)
@@ -203,11 +205,15 @@ def cmd_setup(args):
             print(f"好的，数据放在 {choice}。\n")
             location.restart_setup()
         print()
-    print(f"窝伴 {__version__}\n数据都放在：{HOME}\n")
+    print(f"安伴 {__version__}\n数据都放在：{HOME}\n")
     print("== 1/4 Ed ==")
-    if jobs.have_ed_token():
+    if getattr(args, "no_ed", False):
+        _skip_ed()
+    elif not load_settings().get("use_ed", True):
+        print("已设为不用 Ed。以后要用的话运行 monash login ed")
+    elif jobs.have_ed_token():
         print("✓ 已经有 Ed 令牌（要换就运行 monash login ed）")
-    elif getattr(args, "no_ed", False) or not _yes(
+    elif not _yes(
             "你的课用 Ed 吗？IT、工程的课一般用，商科、传媒等很多课不用（不确定就看 Moodle 里有没有 Ed Discussion 的链接）",
             default=True):
         _skip_ed()
@@ -254,19 +260,38 @@ def _offer_keepalive() -> None:
         print(f"后台续期没装上：{e}（以后可以运行 monash keepalive install）")
 
 
+class _OptionalStatus(TypedDict, total=False):
+    gmail: dict
+    attendance: dict
+    ontrack: dict
+    optional_problem: str
+
+
+class _Status(_OptionalStatus, total=False):
+    home: str
+    files: str
+    last_sync: str | None
+    errors: dict[str, str]
+    moodle_session_left: int | None
+    moodle_problem: str
+    ed_token: bool
+    calendar_fallback: bool
+    sync_state: str | None
+    last_complete_sync: str | None
+    session_recovery: dict | None
+
+
 def cmd_status(args):
     st = jobs.read_status()
-    out = {"home": str(HOME), "files": str(FILES_DIR), "last_sync": jobs.last_sync_at(st),
-           "errors": st.get("errors") or {}}
+    out: _Status = {"home": str(HOME), "files": str(FILES_DIR), "last_sync": jobs.last_sync_at(st),
+                    "errors": st.get("errors") or {}, "sync_state": st.get("sync_state"),
+                    "last_complete_sync": st.get("last_complete_sync"), "session_recovery": st.get("session")}
     try:
         out["moodle_session_left"] = MoodleClient().time_remaining()
     except MoodleAuthError as e:
         out["moodle_problem"] = str(e)
     out["ed_token"] = jobs.have_ed_token()
     out["calendar_fallback"] = bool(F.load_calendar_url())
-    st = jobs.read_status()
-    out.update(sync_state=st.get("sync_state"), last_complete_sync=st.get("last_complete_sync"),
-               session_recovery=st.get("session"))
     out.update(_optional_status())
     if want_json(args):
         return emit_json(out)
@@ -276,13 +301,14 @@ def cmd_status(args):
     else:
         print(f"Moodle：未登录（{out['moodle_problem']}）→ monash login"
               + ("；截止日期暂时用日历订阅链接" if out["calendar_fallback"] else ""))
-    print(f"Ed：{'已设置令牌' if out['ed_token'] else '没有令牌 → monash login ed'}")
+    if load_settings().get("use_ed", True):
+        print(f"Ed：{'已设置令牌' if out['ed_token'] else '没有令牌 → monash login ed'}")
     print(f"上次同步：{local_time(out['last_sync'], '%Y-%m-%d %H:%M') if out['last_sync'] else '还没同步过'}")
-    st = jobs.read_status()
-    if st.get("sync_state") == "partial":
-        print("! 上次为部分同步成功；上次完整成功：" + str(st.get("last_complete_sync") or "尚无"))
-    if st.get("session", {}).get("state") in {"needs_login", "recovering", "network_error"}:
-        print("会话恢复：" + st["session"]["state"])
+    if out["sync_state"] == "partial":
+        print("! 上次为部分同步成功；上次完整成功：" + str(out["last_complete_sync"] or "尚无"))
+    session = out["session_recovery"]
+    if session and session.get("state") in {"needs_login", "recovering", "network_error"}:
+        print("会话恢复：" + session["state"])
     for k, v in out["errors"].items():
         print(f"  ! {k}：{v}")
     if "gmail" in out:
@@ -302,9 +328,10 @@ def cmd_status(args):
               + ("" if ot["configured"] else "（还没登录 → monash ontrack login）"))
 
 
-def _optional_status() -> dict:
+def _optional_status() -> _OptionalStatus:
     """开了的可选功能各给一行；坏了也不影响 Moodle 和 Ed 的状态。"""
-    settings, out = load_settings(), {}
+    settings = load_settings()
+    out: _OptionalStatus = {}
     if settings.get("materials_only"):
         return out
     try:
@@ -364,8 +391,10 @@ def _sync_overrides(args) -> None:
     if videos is not None:
         os.environ["WOBAN_DOWNLOAD_VIDEOS"] = "true" if videos else "false"
     if getattr(args, "max_mb", None) is not None:
-        if args.max_mb < 0:
-            raise ValueError("--max-mb 要填 0 或正数，0 = 不限")
+        try:
+            numeric_setting("max_file_mb", args.max_mb)
+        except ValueError:
+            raise ValueError("--max-mb 要填 0 或正数，0 = 不限") from None
         os.environ["WOBAN_MAX_FILE_MB"] = str(args.max_mb)
     if getattr(args, "skip_types", None) is not None:
         from .syncer import parse_skip_types
@@ -375,7 +404,7 @@ def _sync_overrides(args) -> None:
 SKIP_SHOW = 8
 
 
-def _print_held_back(m: dict) -> None:
+def _print_held_back(m: jobs.MoodleStats | dict) -> None:
     """同步完提醒：这一轮新跳过了哪些（太大、排除的类型），怎么补下。录像默认就不下，不在这里刷屏。"""
     parts = []
     if m.get("too_large"):
@@ -464,27 +493,25 @@ def cmd_sync(args):
     if getattr(args, "retry_failed", False) and (args.courses or args.dry_run or getattr(args, "refresh_google", False)):
         raise ValueError("--retry-failed 不能与指定课程、--dry-run 或 --refresh-google 同用")
     if args.courses or args.dry_run:
-        client, con = MoodleClient(), db_connect()
-        courses = jobs.load_courses(client, con)
-        only = [F.find_course(courses, r) for r in args.courses] if args.courses else None
-        con.close()
+        client = MoodleClient()
+        with contextlib.closing(db_connect()) as con:
+            courses = jobs.load_courses(client, con)
+            only = [F.find_course(courses, r) for r in args.courses] if args.courses else None
         if args.dry_run:
-            st = jobs.sync_moodle(only=only, dry_run=True, refresh_google=getattr(args, "refresh_google", False))
+            stats = jobs.sync_moodle(only=only, dry_run=True, refresh_google=getattr(args, "refresh_google", False))
         else:
             with jobs.sync_lock():
-                st = jobs.sync_moodle(only=only, refresh_google=getattr(args, "refresh_google", False))
-        print(f"新下载 {st['downloaded']} 个文件，{st['bytes'] / 1e6:.1f} MB")
-        _print_held_back(st)
+                stats = jobs.sync_moodle(only=only, refresh_google=getattr(args, "refresh_google", False))
+        print(f"新下载 {stats['downloaded']} 个文件，{stats['bytes'] / 1e6:.1f} MB")
+        _print_held_back(stats)
         return
-    options = {}
-    if getattr(args, "refresh_google", False):
-        options["refresh_google"] = True
-    if getattr(args, "retry_failed", False):
-        options["retry_failed"] = True
-    st = jobs.sync_all(**options)
+    st = jobs.sync_all(refresh_google=getattr(args, "refresh_google", False),
+                       retry_failed=getattr(args, "retry_failed", False))
+    if st.get("sync_state") == "busy":
+        return
     m, e, idx = st.get("moodle") or {}, st.get("ed") or {}, st.get("index") or {}
     print("\n同步完成：" + "，".join(x for x in [
-        f"Ed 新帖 {e.get('new_threads', 0)}、新回复 {e.get('new_replies', 0)}" if "ed" not in st["errors"] else "",
+        f"Ed 新帖 {e.get('new_threads', 0)}、新回复 {e.get('new_replies', 0)}" if e and "ed" not in st["errors"] else "",
         f"Moodle 新文件 {m.get('downloaded', 0)} 个（{m.get('bytes', 0) / 1e6:.1f} MB）"
         + (f"、下架 {m['removed']} 个" if m.get("removed") else "") if "moodle" not in st["errors"] else "",
         f"索引了 {idx.get('indexed', 0)} 个文件" + (f"（另有 {idx['failed']} 个读不出文字，多半是扫描件）" if idx.get("failed") else "") if idx else ""] if x))
@@ -504,7 +531,7 @@ def reveal(path: str, select: bool = True) -> None:
     is_file = os.path.isfile(path)
     if sys.platform == "darwin":
         subprocess.run(["open", "-R", path] if is_file and select else ["open", path])
-    elif os.name == "nt":
+    elif sys.platform == "win32":
         if is_file and select:
             subprocess.run(["explorer", "/select,", path])
         else:
@@ -536,12 +563,6 @@ def parse_setting(key: str, raw: str, current):
     if key == "skip_types":
         from .syncer import parse_skip_types
         return ",".join(sorted(parse_skip_types(raw)))
-    if key == "max_file_mb":
-        try:
-            if float(raw) < 0:
-                raise ValueError
-        except ValueError:
-            raise ValueError("max_file_mb 要填 0 或正数，0 = 不限") from None
     if isinstance(current, bool):
         if raw.lower() in ("true", "yes", "1", "on"):
             return True
@@ -549,11 +570,7 @@ def parse_setting(key: str, raw: str, current):
             return False
         raise ValueError(f"{key} 只能是 true 或 false")
     if isinstance(current, (int, float)):
-        try:
-            num = float(raw)
-        except ValueError:
-            raise ValueError(f"{key} 要填数字，比如 monash config {key} {current}") from None
-        return int(num) if num.is_integer() else num
+        return numeric_setting(key, raw)
     return raw
 
 
@@ -663,12 +680,7 @@ def _courses_for(client, con, refs: list[str] | None) -> list[dict]:
 def cmd_semester(args):
     """A single private week view; optional .ics file never leaves this device."""
     from . import semester, todo
-    try:
-        client = MoodleClient()
-        courses = _courses_for(client, db_connect(), None)
-    except MoodleAuthError:
-        client, courses = None, []
-    data = todo.build(client, courses, args.days)
+    data = todo.build(_client_or_none(), days=args.days)
     attendance_data = None
     if load_settings().get("attendance_enabled"):
         try:
@@ -693,12 +705,7 @@ NEW_FILES = 30                   # monash todo 最多列这么多新课件
 
 def cmd_todo(args):
     from . import todo
-    try:
-        client = MoodleClient()
-        courses = _courses_for(client, db_connect(), None)
-    except MoodleAuthError:
-        client, courses = None, []
-    data = todo.build(client, courses, args.days)
+    data = todo.build(_client_or_none(), days=args.days)
     if want_json(args):
         return emit_json(data)
     for n in data["notes"]:
@@ -791,6 +798,8 @@ def _sync_export_course(ref: str, log=print, refresh_google: bool = False) -> No
         courses = jobs.load_courses(client, con)
         course = F.find_course(courses, ref)
         jobs.sync_moodle(only=[course], log=log, refresh_google=refresh_google)
+        if not load_settings().get("use_ed", True):
+            return
         if jobs.have_ed_token():
             # 导出只要课程资料：只同步 Lessons，不抓论坛帖子
             jobs.sync_ed(log=log, course_code=course_code(course), lessons_only=True)
@@ -801,7 +810,7 @@ def _sync_export_course(ref: str, log=print, refresh_google: bool = False) -> No
                 write_links_md(con, course["id"], course_folder(course))
             finally:
                 econ.close()
-        elif load_settings().get("use_ed", True):
+        else:
             log("还没设置 Ed 令牌（monash login ed；不用 Ed 就 monash config use_ed false）")
     finally:
         con.close()
@@ -984,7 +993,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=7)
     p = cmd(sub, "semester", cmd_semester, json_flag=True, help="本周视图：Moodle、Ed及本地考勤；可导出私有日历")
     p.add_argument("--days", type=int, default=7, choices=range(1, 32))
-    p.add_argument("--ics", nargs="?", const="", metavar="PATH", help="导出本机ICS文件（默认保存到窝伴的数据目录）")
+    p.add_argument("--ics", nargs="?", const="", metavar="PATH", help="导出本机ICS文件（默认保存到安伴的数据目录）")
     p = cmd(sub, "skipped", cmd_skipped, json_flag=True, help="按设置没下载的文件，可以挑几个补下")
     p.add_argument("course", nargs="?", help="只看这门课")
     p.add_argument("--get", nargs="+", metavar="编号", help="补下这几个：编号、文件名的一部分，或 all")
@@ -1020,7 +1029,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = cmd(sub, "open", cmd_open, help="打开课件文件夹（monash open ed：Ed Lessons 的课件）")
     p.add_argument("what", nargs="?", choices=["ed"], help="ed=Ed Lessons 的课件文件夹")
     p = cmd(sub, "move", cmd_move, help="把数据（课件、数据库、登录状态）整个搬到别的位置，比如 C 盘满了换到 D 盘")
-    p.add_argument("target", help="新位置的完整路径，如 D:\\Woban")
+    p.add_argument("target", help="新位置的完整路径，如 D:\\Anban")
     p.add_argument("--yes", action="store_true", help="不再确认")
     p = cmd(sub, "config", cmd_config, help="看/改设置")
     p.add_argument("key", nargs="?"); p.add_argument("value", nargs="?")
@@ -1031,16 +1040,16 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--remove", action="store_true", help="从这个软件里移除 monash")
     u = cmd(sub, "uninstall", cmd_uninstall, help="从 Claude 和其他 AI 软件移除，可选删除数据")
     u.add_argument("--data", choices=("keep", "delete"), help="直接决定留着还是删掉数据，不再问")
-    k = sub.add_parser("keepalive", help="后台续期：AI 软件关着时也保持 Moodle 登录（macOS、Windows）")
-    k = k.add_subparsers(dest="kcmd", required=True)
+    keepalive = sub.add_parser("keepalive", help="后台续期：AI 软件关着时也保持 Moodle 登录（macOS、Windows）")
+    k = keepalive.add_subparsers(dest="kcmd", required=True)
     p = cmd(k, "install", cmd_keepalive, help="装进系统定时任务（launchd / 任务计划程序）")
     p.add_argument("--minutes", type=int, help="多久续一次，默认用 keepalive_minutes（20）")
     cmd(k, "uninstall", cmd_keepalive, help="从系统定时任务里删掉")
     cmd(k, "status", cmd_keepalive, json_flag=True, help="开没开、上次运行的结果")
     cmd(k, "run", cmd_keepalive, help="马上续期一次（定时任务调用的就是它）")
-    k = cmd(sub, "pet", cmd_pet, help="桌面上的桌宠：提醒截止日期、可能漏交的和新回复")
-    k.set_defaults(pcmd=None)
-    k = k.add_subparsers(dest="pcmd")
+    pet = cmd(sub, "pet", cmd_pet, help="桌面上的桌宠：提醒截止日期、可能漏交的和新回复")
+    pet.set_defaults(pcmd=None)
+    k = pet.add_subparsers(dest="pcmd")
     cmd(k, "stop", cmd_pet, help="收起来")
     cmd(k, "install", cmd_pet, help="开机时自动出现")
     cmd(k, "uninstall", cmd_pet, help="取消开机自启，并收起来")
@@ -1107,17 +1116,6 @@ def _print_update_notice() -> None:
     msg = update_check.notice()
     if msg and sys.stderr.isatty():
         print(f"\n↑ {msg}", file=sys.stderr)
-
-
-def setup_streams() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if stream.isatty():
-                stream.reconfigure(errors="replace")    # 老终端的代码页打不出的字符别让程序崩掉
-            else:
-                stream.reconfigure(encoding="utf-8")    # 管道/重定向：Windows 默认是本地代码页，中文会丢
-        except (AttributeError, ValueError):
-            pass
 
 
 def main(argv: list[str] | None = None) -> int:

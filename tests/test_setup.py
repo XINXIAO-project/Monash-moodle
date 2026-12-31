@@ -87,6 +87,35 @@ def test_settings_roundtrip(tmp_path, monkeypatch):
     assert paths.load_settings() == {**paths.DEFAULTS, "download_videos": True}
 
 
+def test_fractional_environment_settings_and_invalid_numbers(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "SETTINGS_FILE", tmp_path / "settings.json")
+    paths.save_settings({"auto_sync_hours": 2, "tz_offset": 10})
+    monkeypatch.setenv("WOBAN_TZ_OFFSET", "9.5")
+    monkeypatch.setenv("WOBAN_AUTO_SYNC_HOURS", "0.5")
+    monkeypatch.setenv("WOBAN_MAX_FILE_MB", "0.25")
+    assert paths.page_timezone().utcoffset(None).total_seconds() == 9.5 * 3600
+    assert features.parse_page_time("6 September 2026, 11:55 PM") == 1788710100 - 5400
+    assert paths.load_settings()["auto_sync_hours"] == 0.5
+    assert paths.load_settings()["max_file_mb"] == 0.25
+    monkeypatch.setenv("WOBAN_TZ_OFFSET", "24")
+    monkeypatch.setenv("WOBAN_AUTO_SYNC_HOURS", "inf")
+    assert paths.load_settings()["tz_offset"] == 10
+    assert paths.load_settings()["auto_sync_hours"] == 2
+
+
+def test_non_object_or_bom_settings_can_be_saved(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(paths, "SETTINGS_FILE", path)
+    for broken in ("[]", "null", "3"):
+        path.write_text(broken, encoding="utf-8")
+        paths.save_settings({"use_ed": False})
+        assert paths.load_settings()["use_ed"] is False
+    path.write_text('{"use_ed": false}', encoding="utf-8-sig")
+    assert paths.load_settings()["use_ed"] is False
+    paths.save_settings({"auto_sync_hours": 0.5})
+    assert paths.load_settings()["use_ed"] is False
+
+
 def test_videos_become_links_unless_enabled(tmp_path, monkeypatch):
     from woban import moodlelib, syncer
     monkeypatch.setattr(syncer, "FILES_DIR", tmp_path)

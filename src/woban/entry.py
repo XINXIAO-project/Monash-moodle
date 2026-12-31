@@ -1,10 +1,11 @@
 """先选择账号目录，再导入会固定路径的 CLI 和服务模块。"""
 from __future__ import annotations
 
+import io
 import os
 import sys
 
-from .home import resolve_home, validate_profile
+from .home import checked_profile_path, checked_sessions, resolve_home
 
 
 PROFILE_OVERRIDES = ("WOBAN_DATA", "WOBAN_SECRETS", "WOBAN_FILES", "WOBAN_ED_DATA",
@@ -33,8 +34,6 @@ def configure(argv: list[str]) -> list[str]:
     if len(names) > 1:
         raise ValueError("一次只能选择一个 --profile")
     name = names[0] if names else os.environ.get("WOBAN_PROFILE")
-    if name not in (None, "default"):
-        validate_profile(name)
     environ = dict(os.environ)
     # 子进程继承当前 profile 时，用记住的默认根目录，避免再套一层 profiles。
     if environ.get("_WOBAN_PROFILE_HOME") == environ.get("WOBAN_HOME") and environ.get("_WOBAN_BASE_HOME"):
@@ -42,18 +41,17 @@ def configure(argv: list[str]) -> list[str]:
     base = resolve_home(environ)
     loaded = sys.modules.get(__package__ + ".paths")
     selected = None if name in (None, "default") else name
-    expected = base / "profiles" / name if selected else base
+    expected = checked_profile_path(base, selected) if selected is not None else base
     if loaded is not None and (loaded.HOME != expected or loaded.PROFILE != selected):
         raise ValueError("账号路径已初始化，请用新的 monash 进程选择 --profile，不能在同一进程内切换账号")
-    if name in (None, "default"):
+    if selected is None:
         if os.environ.get("_WOBAN_PROFILE_HOME") == os.environ.get("WOBAN_HOME") and os.environ.get("_WOBAN_BASE_HOME"):
             os.environ["WOBAN_HOME"] = str(base)
         os.environ.pop("WOBAN_PROFILE", None)
     else:
-        target = base / "profiles" / name
-        if (base / "profiles").is_symlink() or target.is_symlink():
-            raise ValueError("profile 目录不能是符号链接")
-        os.environ.update(WOBAN_HOME=str(target), WOBAN_PROFILE=name,
+        target = expected
+        checked_sessions(target)
+        os.environ.update(WOBAN_HOME=str(target), WOBAN_PROFILE=selected,
                           _WOBAN_BASE_HOME=str(base), _WOBAN_PROFILE_HOME=str(target))
         for key in PROFILE_OVERRIDES:
             os.environ.pop(key, None)
@@ -63,20 +61,22 @@ def configure(argv: list[str]) -> list[str]:
     return remaining
 
 
-def _setup_streams() -> None:
-    """和 cli.setup_streams 一样；--profile 的报错在导入 cli 之前就要打印中文，Windows 上得先设好。"""
+def setup_streams() -> None:
+    """--profile 的报错在导入 cli 之前就要打印中文。内存流不需要编码设置。"""
     for stream in (sys.stdout, sys.stderr):
+        if not isinstance(stream, io.TextIOWrapper):
+            continue
         try:
             if stream.isatty():
-                stream.reconfigure(errors="replace")
+                stream.reconfigure(errors="replace")  # 老终端的代码页打不出的字符别让程序崩掉
             else:
-                stream.reconfigure(encoding="utf-8")
-        except (AttributeError, ValueError):
+                stream.reconfigure(encoding="utf-8")  # 管道和重定向统一用 UTF-8
+        except ValueError:
             pass
 
 
 def main(argv: list[str] | None = None) -> int:
-    _setup_streams()
+    setup_streams()
     try:
         arguments = configure(list(sys.argv[1:] if argv is None else argv))
     except ValueError as e:

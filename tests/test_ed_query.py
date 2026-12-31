@@ -156,6 +156,20 @@ class QueryTests(unittest.TestCase):
         self.assertIn("**✅ Tutor**", md)
         self.assertIn("  thanks!", md)
 
+    def test_thread_keeps_all_descendants_when_the_parent_is_gone(self):
+        self.conn.execute("UPDATE replies SET parent_id=9 WHERE id=10")
+        t = query.get_thread(self.conn, "FIT2102#42")
+        self.assertEqual([r["id"] for r in t["replies"]], [10, 11])
+        self.assertIn("thanks!", query.thread_markdown(t))
+
+    def test_todo_can_reopen_same_number_posts_from_different_campuses(self):
+        from woban import todo
+        self._second_campus()
+        self.conn.execute("UPDATE threads SET type='announcement' WHERE id IN (3,4)")
+        self.conn.execute("INSERT INTO thread_state(thread_id, new_reply_count) VALUES (3,1),(4,1)")
+        for posts in (todo.ed_announcements(self.conn, 3), todo.ed_unread_replies(self.conn)):
+            self.assertEqual({query.resolve_thread(self.conn, r["ref"]) for r in posts}, {3, 4})
+
     def test_new_activity_advances_cursor(self):
         first = query.new_activity(self.conn, cursor="t")          # 第一次默认 3 天
         self.assertEqual([t["id"] for t in first["new_threads"]], [1, 3])
@@ -165,6 +179,111 @@ class QueryTests(unittest.TestCase):
         peek = query.new_activity(self.conn, since="30m", cursor="t", advance=True)
         self.assertEqual([r["text"] for t in peek["threads_with_new_replies"] for r in t["new_replies"]], ["thanks!"])
         self.assertEqual(query.read_cursor("t"), again["until"])   # 给了 since 不动游标
+
+    def test_course_cursor_does_not_consume_another_unit_or_the_whole_feed(self):
+        def ids(course):
+            return {t["id"] for t in query.new_activity(self.conn, course=course)["new_threads"]}
+        self.assertEqual(ids("FIT2102"), {1})
+        self.assertEqual(ids("47340"), set())  # 同一门课换个写法，进度一样
+        self.assertEqual(ids("FIT2109"), {3})
+        self.assertEqual(ids(None), {1, 3})
+        self.assertEqual(ids("FIT2109"), set())
+
+    def test_limited_feed_keeps_unread_threads_and_replies(self):
+        from woban import mcp_server
+        from unittest.mock import patch
+        self.conn.execute("UPDATE threads SET first_seen=? WHERE id IN (1,3)", (iso(minutes=2),))
+        self.conn.execute("INSERT INTO replies(id, thread_id, first_seen, created_at, text) VALUES(13,2,?,?,?)",
+                          (iso(minutes=1), iso(minutes=1), "older post"))
+        with patch.object(mcp_server, "_ed", return_value=self.conn):
+            first = mcp_server.t_ed_updates({"limit": 1})
+            self.assertEqual([t["id"] for t in first["new_threads"]], [1])
+            self.assertEqual([t["id"] for t in first["threads_with_new_replies"]], [2])
+            self.assertTrue(first["has_more"])
+            peek = mcp_server.t_ed_updates({"limit": 1, "peek": True})
+            second = mcp_server.t_ed_updates({"limit": 1})
+            for key in ("new_threads", "threads_with_new_replies", "has_more", "since"):
+                self.assertEqual(peek[key], second[key])
+            self.assertEqual([t["id"] for t in second["new_threads"]], [3])
+            self.assertEqual(second["threads_with_new_replies"], [])
+            self.assertFalse(second["has_more"])
+            self.assertEqual(mcp_server.t_ed_updates({})["new_threads"], [])
+
+    def test_mcp_large_reply_batch_keeps_valid_json_and_every_thread_reference(self):
+        from unittest.mock import patch
+        from woban import mcp_server as mcp
+        self.conn.execute("UPDATE threads SET first_seen=?", (iso(days=10),))
+        self.conn.executemany("INSERT INTO replies(id,thread_id,first_seen,created_at,text) VALUES (?,1,?,?,?)",
+                              [(20 + i, iso(minutes=1), iso(seconds=80 - i), '中"\\' * 390) for i in range(70)])
+        with patch.object(mcp, "_ed", return_value=self.conn):
+            response = mcp.call_tool("list_ed_updates", {})["content"][0]["text"]
+            self.assertLessEqual(len(response), mcp.MAX_OUT)
+            data = json.loads(response)
+            replies = {t["id"]: t for t in data["threads_with_new_replies"]}
+            self.assertEqual(set(replies), {1, 3})
+            for t in replies.values():
+                self.assertEqual(query.resolve_thread(self.conn, t["ref"]), t["id"])
+            self.assertEqual(len(replies[1]["new_replies"]) + replies[1]["omitted_replies"], 72)
+            self.assertEqual(len(replies[3]["new_replies"]), 1)
+            self.assertIn("read_ed_thread", data["note"])
+            self.assertFalse(mcp.t_ed_updates({})["threads_with_new_replies"])
+
+    def test_mcp_large_titles_keep_clickable_references_across_pages(self):
+        from unittest.mock import patch
+        from woban import mcp_server as mcp
+        ts = iso(minutes=2)
+        self.conn.executemany("INSERT INTO threads(id,course_id,number,title,first_seen,created_at) VALUES (?,47340,?,?,?,?)",
+                              [(tid, tid, "长标题" * 500, ts, ts) for tid in range(1000, 1110)])
+        got = []
+        with patch.object(mcp, "_ed", return_value=self.conn):
+            for _ in range(5):
+                text = mcp.call_tool("list_ed_updates", {"limit": 1000})["content"][0]["text"]
+                self.assertLessEqual(len(text), mcp.MAX_OUT)
+                page = json.loads(text)
+                got.extend(query.resolve_thread(self.conn, t["ref"]) for t in page["new_threads"])
+                if not page["has_more"]:
+                    break
+        self.assertCountEqual(got, [1, 3, *range(1000, 1110)])
+
+    def test_old_post_replies_are_paged_without_skips_or_repeats(self):
+        self.conn.execute("UPDATE threads SET first_seen=?", (iso(days=10),))
+        first = query.new_activity(self.conn, limit=1)
+        self.assertEqual([t["id"] for t in first["threads_with_new_replies"]], [1])
+        second = query.new_activity(self.conn, limit=1)
+        self.assertEqual([t["id"] for t in second["threads_with_new_replies"]], [3])
+        self.assertEqual(query.new_activity(self.conn, limit=1)["threads_with_new_replies"], [])
+
+    def test_an_ed_sync_batch_committed_after_a_check_is_not_lost(self):
+        from contextlib import closing
+        with closing(edlib.db_connect(Path(self.tmp.name) / "ed.db")) as writer:
+            # 同步每 20 帖提交一次。查询时另外的连接还看不到这一批，但 first_seen 已经写好了。
+            at = iso(seconds=5)
+            writer.execute("INSERT INTO threads(id, course_id, number, first_seen, created_at) VALUES (98,47340,98,?,?)", (at, at))
+            writer.execute("INSERT INTO replies(id,thread_id,first_seen,text) VALUES (99,2,?,'late')", (at,))
+            before = query.new_activity(self.conn)
+            self.assertNotIn(98, [t["id"] for t in before["new_threads"]])
+            writer.commit()
+        next_page = query.new_activity(self.conn)
+        self.assertEqual([t["id"] for t in next_page["new_threads"]], [98])
+        self.assertEqual([r["text"] for t in next_page["threads_with_new_replies"] for r in t["new_replies"]], ["late"])
+        after = query.new_activity(self.conn)
+        self.assertEqual((after["new_threads"], after["threads_with_new_replies"]), ([], []))
+
+    def test_updates_arriving_in_the_cursor_second_and_bad_limit(self):
+        from unittest.mock import patch
+        with self.assertRaises(ValueError):
+            query.new_activity(self.conn, limit=0)
+        self.assertIsNone(query.read_cursor("cli"))
+        at = edlib.now_iso()
+        with patch.object(edlib, "now_iso", return_value=at):
+            query.new_activity(self.conn)
+            self.conn.execute("INSERT INTO replies(id,thread_id,first_seen,text) VALUES (21,1,?,?)", (at, "new"))
+            got = query.new_activity(self.conn)["threads_with_new_replies"]
+            self.assertEqual([r["text"] for t in got for r in t["new_replies"]], ["new"])
+            self.assertEqual(query.new_activity(self.conn)["threads_with_new_replies"], [])
+            self.conn.execute("INSERT INTO replies(id,thread_id,first_seen,text) VALUES (22,1,?,?)", (at, "next"))
+            got = query.new_activity(self.conn)["threads_with_new_replies"]
+            self.assertEqual([r["text"] for t in got for r in t["new_replies"]], ["next"])
 
     def test_since_parsing(self):
         self.assertTrue(query.parse_since("2026-09-01").startswith("2026-08-3") or
@@ -244,6 +363,14 @@ class ThreadStateTests(unittest.TestCase):
         rows = query.following(self.conn)
         self.assertEqual([t["ref"] for t in rows], ["FIT2102#42"])
         self.assertEqual([r["text"] for r in rows[0]["new_replies"]], ["thanks!"])   # 最新的 1 条
+
+    def test_following_prioritises_watched_threads_before_applying_the_limit(self):
+        at = iso(minutes=10)
+        ids = range(1000, 1501)
+        self.conn.executemany("INSERT INTO threads(id,course_id,number,created_at,updated_at) VALUES (?,47340,?,?,?)",
+                              [(n, n, at, at) for n in ids])
+        self.conn.executemany("INSERT INTO thread_state(thread_id,new_reply_count) VALUES (?,1)", [(n,) for n in ids])
+        self.assertEqual([t["id"] for t in query.following(self.conn, limit=1)], [1])
 
     def test_accepted_answer_is_marked(self):
         md = query.thread_markdown(query.get_thread(self.conn, "FIT2102#42"))

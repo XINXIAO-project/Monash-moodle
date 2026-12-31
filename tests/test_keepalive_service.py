@@ -161,7 +161,7 @@ def test_other_systems_get_a_cron_line(monkeypatch):
     assert K.installed() is False and K.uninstall() is False
 
 
-@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("plutil"), reason="plutil 只有 macOS 有")
+@pytest.mark.skipif(not shutil.which("plutil"), reason="需要 plutil 来校验启动配置")
 def test_plist_passes_plutil(tmp_path):
     path = tmp_path / "k.plist"
     path.write_text(K.build_plist(K.command(), 20), encoding="utf-8")

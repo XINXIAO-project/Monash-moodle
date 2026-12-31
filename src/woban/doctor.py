@@ -128,9 +128,9 @@ def check_keepalive() -> dict | None:
 
 
 def check_ed() -> dict:
+    if not load_settings().get("use_ed", True):
+        return _check("Ed 令牌", OK, "不用 Ed（要用的话运行 monash login ed）")
     if not jobs.have_ed_token():
-        if not load_settings().get("use_ed", True):
-            return _check("Ed 令牌", OK, "不用 Ed（要用的话运行 monash login ed）")
         return _check("Ed 令牌", FAIL, "还没设置（课不用 Ed 的话：monash config use_ed false）", "monash login ed")
     try:
         edlib.EdClient().me()
@@ -151,13 +151,16 @@ def check_courses() -> dict:
     except Exception:  # noqa: BLE001
         moodle = []
     ed = []
-    try:
-        conn = edlib.db_connect()
-        ed = [(r["code"] or "").split()[0] for r in conn.execute("SELECT code FROM courses WHERE tracked=1")]
-        conn.close()
-        parts.append("Ed " + ("、".join(ed) or "无"))
-    except Exception:  # noqa: BLE001
-        pass
+    if load_settings().get("use_ed", True):
+        try:
+            conn = edlib.db_connect()
+            try:
+                ed = [(r["code"] or str(r["id"])).split()[0] for r in conn.execute("SELECT id, code FROM courses WHERE tracked=1")]
+            finally:
+                conn.close()
+            parts.append("Ed " + ("、".join(ed) or "无"))
+        except Exception:  # noqa: BLE001
+            pass
     if not moodle and not ed:
         return _check("跟踪的课", WARN, "还没有", "登录后运行 monash sync，或 monash courses 手动选")
     return _check("跟踪的课", OK, "；".join(parts))
@@ -254,7 +257,7 @@ def check_gmail() -> dict | None:
     if store.path is None:
         from . import desk_services
         if desk_services.problem("mail") == "out":
-            return _check("学校邮箱", FAIL, "登录过期了", "在窝伴的设置里重新登录，或者运行 monash gmail login")
+            return _check("学校邮箱", FAIL, "登录过期了", "在安伴的设置里重新登录，或者运行 monash gmail login")
         return _check("学校邮箱", OK, "每次直接读收件箱里最新的 5 封，不存在电脑上")
     hours = _age(st["last_success"])
     detail = f"本地 {st['cached_messages']} 封" + (f"，上次同步 {hours:.0f} 小时前" if hours is not None else "，还没同步完")

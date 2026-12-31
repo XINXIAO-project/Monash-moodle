@@ -40,6 +40,8 @@ from .updater import NOTHING_NEW
 
 STATE_FILE = DATA_DIR / "pet.json"
 SAVING = threading.Lock()
+DRESSING = threading.Lock()
+NAMED = "1.0.6"                  # 从这一版起叫安伴，以前叫窝伴
 LOCK_FILE = DATA_DIR / "pet.lock"
 STOP_FILE = DATA_DIR / "pet.stop"
 SHOW_FILE = DATA_DIR / "pet.show"
@@ -48,11 +50,12 @@ SURE_SECONDS = 180               # 催交草稿以前，数据比这旧就先重
 MARKS_MINUTES = 5                 # 卡片上的分数放多久，之后点开会重新读
 RETRY_SECONDS = (20, 40, 80, 160, 300)       # 没查到的话隔多久再查：刚开机、刚醒来时网络常常要过一会儿才通
 SIZES = (2, 3, 4, 5)
+SIZE_LABELS = {"zh": ("小", "中", "大", "特大"), "en": ("Small", "Medium", "Large", "Extra large")}
 EVERY = (50, 110)                 # 没事的时候隔多少秒做一个动作
 KEEP_IMAGES = 80                  # 放大好的画面最多留几张
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
-TEXT = {
+TEXT: dict[str, dict[str, str]] = {
     "zh": {"week": "接下来 7 天", "loading": "正在查", "none": "这几天没有要交的", "missing": "可能没交", "today": "今天", "tomorrow": "明天",
            "replies": "新回复 {n}", "files": "新文件 {n}", "news": "新公告 {n}", "hand_in": "去提交", "draft": "草稿没提交", "past": "截止已过", "rest": "还有 {n} 件", "failed": "没查到，过几分钟再试",
            "stale": "这是 {t} 查到的", "login": "Moodle 登录过期了，清单可能不全",
@@ -63,6 +66,7 @@ TEXT = {
            "sign_in_busy": "已经在登录了", "sign_in_busy_do": "在打开的那个窗口里登录就行",
            "update": "更新", "update_new": "有新版本 {v}", "update_to": "更新到 {v}", "updating": "正在更新", "updating_do": "一两分钟就好，好了我会自己重新打开",
            "updated": "更新好了，现在是 {v}", "updated_do": "Claude 这类软件要重新打开，才会用上新版本",
+           "updated_name": "更新好了，窝伴改名叫安伴了", "updated_name_do": "图标上的名字也换了，数据和设置都没动。AI 软件要重新打开，才会用上新版本。",
            "update_failed": "没有更新成功", "update_failed_do": "现在的版本照常能用，可以再试一次",
            "update_offline": "连不上网，没有更新", "update_offline_do": "现在的版本照常能用。检查一下网络，再试一次",
            "update_busy": "正在同步课件", "update_busy_do": "同步完再更新", "update_none": "没有发现新版本", "update_none_do": "现在用的就是最新的",
@@ -75,7 +79,7 @@ TEXT = {
            "details": "查看详情", "marks_wait": "正在从 Moodle 读成绩", "marks_none": "还没有公布分数", "marks_final": "学期最终成绩，去学生门户看", "marks_more": "还有 {n} 项",
            "marks_failed": "连不上 Moodle，检查一下网络。", "marks_units": "还没有选课", "again": "再试一次", "marks_out": "先登录 Moodle", "choose": "选课",
            "refresh": "现在查一次", "sync": "同步课件", "mute": "今天别打扰", "top": "总在最前面",
-           "looks": "形象和动作", "rename": "给它改名", "size": "大小", "sizes": ("小", "中", "大", "特大"), "login_start": "开机时出现",
+           "looks": "形象和动作", "rename": "给它改名", "size": "大小", "login_start": "开机时出现",
            "back": "回到桌面", "quit": "退出"},
     "en": {"week": "Next 7 days", "loading": "Checking", "none": "Nothing due on these days", "missing": "May not be in", "today": "Today",
            "tomorrow": "Tomorrow", "replies": "New replies {n}", "files": "New files {n}", "news": "News {n}", "hand_in": "Go and submit", "draft": "Not submitted", "past": "past due", "rest": "{n} more",
@@ -88,6 +92,7 @@ TEXT = {
            "sign_in_busy": "Already signing in", "sign_in_busy_do": "Use the window that is open",
            "update": "Update", "update_new": "Version {v} is out", "update_to": "Update to {v}", "updating": "Updating", "updating_do": "It takes a minute or two. I will open again by myself.",
            "updated": "Updated to {v}", "updated_do": "Reopen Claude or your other AI app to use the new version there",
+           "updated_name": "Updated: Woban is now Anban", "updated_name_do": "Your icons have the new name too. Your data and settings are as they were. Reopen Claude or your other AI app to use the new version there.",
            "update_failed": "The update did not work", "update_failed_do": "This version still works. You can try again.",
            "update_offline": "No connection, so nothing changed", "update_offline_do": "This version still works. Check your connection and try again.",
            "update_busy": "Your files are syncing", "update_busy_do": "Update when that is done", "update_none": "No new version found", "update_none_do": "You already have the latest one",
@@ -100,7 +105,7 @@ TEXT = {
            "details": "View details", "marks_wait": "Reading your marks from Moodle", "marks_none": "No marks released yet", "marks_final": "Final results are in the Student Portal", "marks_more": "{n} more",
            "marks_failed": "Cannot reach Moodle. Check your connection.", "marks_units": "No units chosen yet", "again": "Try again", "marks_out": "Sign in to Moodle first", "choose": "Choose units",
            "refresh": "Check now", "sync": "Sync files", "mute": "Do not disturb today", "top": "Stay on top",
-           "looks": "Looks and moves", "rename": "Rename", "size": "Size", "sizes": ("Small", "Medium", "Large", "Extra large"), "login_start": "Start with the computer",
+           "looks": "Looks and moves", "rename": "Rename", "size": "Size", "login_start": "Start with the computer",
            "back": "Back to the desktop", "quit": "Quit"},
 }
 # 藏到了哪里 -> 菜单里怎么写、第一次藏起来时怎么说（见 tray.py）
@@ -108,11 +113,11 @@ AWAY = {
     "zh": {"tray": ("最小化到隐藏栏", "我在右下角的隐藏栏里", "点图标我就回来，右键可以退出。要交东西时我在这里提醒你。"),
            "menubar": ("最小化到菜单栏", "我在屏幕顶上的菜单栏里", "点图标可以让我回来，也可以退出。要交东西时我会发通知。"),
            "panel": ("最小化到面板", "我在面板的图标里", "点图标可以让我回来，也可以退出。要交东西时我会发通知。"),
-           "apps": ("先藏起来", "我先藏起来了", "从应用列表里点窝伴，我就回来。要交东西时我会发通知。")},
+           "apps": ("先藏起来", "我先藏起来了", "从应用列表里点安伴，我就回来。要交东西时我会发通知。")},
     "en": {"tray": ("Minimise to the hidden icons", "I am in the hidden icons", "Click my icon to bring me back, or right-click to quit. I will tell you here when work is due."),
            "menubar": ("Minimise to the menu bar", "I am in the menu bar", "Click my icon at the top of the screen to bring me back or quit. I will send a notification when work is due."),
            "panel": ("Minimise to the panel", "I am in the panel", "Click my icon to bring me back or quit. I will send a notification when work is due."),
-           "apps": ("Hide", "I am hidden now", "Open Woban from your list of apps to bring me back. I will send a notification when work is due.")},
+           "apps": ("Hide", "I am hidden now", "Open Anban from your list of apps to bring me back. I will send a notification when work is due.")},
 }
 PAGES = (("todo", "/todo"), ("library", "/"), ("search", "/search"), ("ed", ED_HOME), ("grades", "grades"), ("settings", "/settings"))
 
@@ -203,7 +208,8 @@ def start() -> bool:
 def launch(*extra: str) -> None:
     # 不能用 DETACHED_PROCESS：没有控制台时，uv 的启动器会给桌宠另开一个黑窗口，用户一关桌宠就退出
     flags: dict[str, Any] = {"creationflags": NO_WINDOW | 0x00000200} if os.name == "nt" else {"start_new_session": True}
-    subprocess.Popen([*command(), *extra], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    python, *rest = command()
+    subprocess.Popen([python, "-X", "utf8", *rest, *extra], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      cwd=str(HOME), **flags)
 
 
@@ -337,6 +343,9 @@ class Pet:
         self.note_page = "/todo"                    # 点了最近那条系统通知，打开哪一页
         self.jobs: dict[str, str] = {}
         self.images: dict = {}
+        self._menu: Any = None
+        self.vars: list = []
+        self.size_var: Any = None
 
         if _platform() == "windows":
             try:
@@ -370,7 +379,11 @@ class Pet:
             except (OSError, AttributeError, ValueError):
                 pass
         root.configure(bg=self.back)
-        self.label = tk.Label(root, bg=self.back, bd=0, highlightthickness=0, cursor="hand2")
+
+        class PetLabel(tk.Label):
+            image: tk.PhotoImage | None = None  # 让当前画面随控件保留，直到主线程释放
+
+        self.label = PetLabel(root, bg=self.back, bd=0, highlightthickness=0, cursor="hand2")
         self.label.pack()
         self.label.bind("<ButtonPress-1>", self.press)
         self.label.bind("<B1-Motion>", self.pull)
@@ -378,6 +391,7 @@ class Pet:
         self.label.bind("<Button-3>", self.menu)
         self.label.bind("<Button-2>", self.menu)                       # macOS 的右键
         self.label.bind("<Control-Button-1>", self.menu)
+        self.label.bind("<Destroy>", self._release_tk_resources)
         root.report_callback_exception = errors.note                # 一次出错不该让它消失
         self.resize()
         self.room = self.area()
@@ -486,6 +500,13 @@ class Pet:
             from .x11_shape import rows_of
             self.outline.cut(rows_of(pet_art.draw(self.look, pose, flip), self.scale))
 
+    def _release_tk_resources(self, event):
+        # 图片和菜单变量的析构都会调用 Tcl。趁主线程还在关窗口时释放，别留给后台线程的垃圾回收。
+        self.label.image = None
+        self.images.clear()
+        self.vars.clear()
+        self.size_var = self._menu = None
+
     # ---- 动作
 
     def pick(self) -> str:
@@ -531,7 +552,16 @@ class Pet:
         if self.tray:
             from .tray import dress
             dress(self.tray, DATA_DIR, self.look)
+        self.dress_icons()
         self.act("wave")
+
+    def dress_icons(self):
+        """桌面、开始菜单这些地方的图标也换成现在的形象。另开一个线程：桌面存在网盘里的话，可能要等它下载。"""
+        def work():
+            from . import shortcut
+            with DRESSING:                        # 连着换了几个，一个一个来，最后留下的是现在这个
+                shortcut.wear(self.look)
+        threading.Thread(target=work, daemon=True).start()
 
     def tick(self):
         now = time.time()
@@ -635,8 +665,11 @@ class Pet:
             word = self.clicks.get_nowait()
         except queue.Empty:
             return
-        {"open": self.from_tray, "note": partial(self.go, self.note_page), "update": self.update,
-         "away": self.come_back if self.state["away"] else self.minimise, "quit": self.quit}[word]()
+        actions: dict[str, Callable[[], object]] = {
+            "open": self.from_tray, "note": partial(self.go, self.note_page), "update": self.update,
+            "away": self.come_back if self.state["away"] else self.minimise, "quit": self.quit,
+        }
+        actions[word]()
 
     def away(self) -> bool:
         """最小化着。图标不在的时候不算，不然就再也找不到它了。"""
@@ -716,7 +749,7 @@ class Pet:
                 self.tries += 1
             else:
                 self.tries = 0
-                self.data, self.checked = got, self.desk.checked
+                self.data, self.checked = self.desk.data, self.desk.checked
                 if self.desk.auto_sync():
                     self.sync_quiet = True
                 self.desk.auto_refresh()
@@ -731,14 +764,16 @@ class Pet:
         now = time.time()
         news = None if self.updating else self.news
         found, muted = pet_alerts.alerts({**self.data, "update": news}, now, self.lang), now < self.state["mute_until"]
-        item, more = pet_alerts.pick(found, dict(self.state["seen"]), now, muted)
+        said = dict(self.state["seen"])
+        item, more = pet_alerts.pick(found, dict(said), now, muted)
         if item and item.get("action") == "submit" and not self.failed and now - (self.checked or 0) > SURE_SECONDS:
             if not self.busy:
                 self.refresh()
             return
         item, more = pet_alerts.pick(found, self.state["seen"], now, muted)
-        if item:
+        if self.state["seen"] != said:             # 登录好了会划掉“请登录”，那时没有话要说，也得存。不然重开以后再过期就不提醒了
             save_state(self.state)
+        if item:
             if item["key"].startswith("update:"):
                 update_check.should_notify()                 # 记下说过了，后台续期任务不用再弹一次
             if self.away():
@@ -787,7 +822,8 @@ class Pet:
             code = self.desk.updating.code
             if code == 0:
                 return self.restart()
-            self.tell(UPDATE_WORDS.get(code, "update_failed"), again="update" if code not in (BUSY, NOTHING_NEW) else None)
+            message = UPDATE_WORDS.get(code) if code is not None else None
+            self.tell(message or "update_failed", again="update" if code not in (BUSY, NOTHING_NEW) else None)
         was, self.signing = self.signing, self.desk.login.running()
         if self.signing and not was and self.desk.wanted:                # 点了一个网页，发现要先登录
             self.tell("signing")
@@ -798,7 +834,8 @@ class Pet:
                 self.happy_until = time.time() + 6
                 self.marks, self.marks_at = None, 0.0
                 self.refresh()
-            self.tell(SIGN_IN_WORDS.get(code, "sign_in_failed"), again="login" if code not in (0, BUSY) else None)
+            message = SIGN_IN_WORDS.get(code) if code is not None else None
+            self.tell(message or "sign_in_failed", again="login" if code not in (0, BUSY) else None)
         elif self.step % 10 == 0 and self.data and self.checked and not self.busy and not self.signing:
             if pet_alerts.signed_out(self.data) and (signed_in_since(self.checked) or okta_since(self.checked)):
                 self.refresh()
@@ -1170,7 +1207,10 @@ class Pet:
     def menu(self, e):
         """右键只放卡片上没有的。待办、课件、设置这些点一下桌宠就有，不再列一遍。"""
         tk, t, s = self.tk, self.t, self.state
-        m = tk.Menu(self.root, tearoff=0)
+        # 有些平台 tk_popup 返回时菜单还开着。等下次打开再销毁旧菜单和它的回调。
+        if self._menu is not None:
+            self._menu.destroy()
+        m = self._menu = tk.Menu(self.root, tearoff=0)
         m.add_command(label=t["refresh"], command=self.refresh)
         m.add_command(label=t["sync"], command=self.sync)
         m.add_separator()
@@ -1179,7 +1219,7 @@ class Pet:
             m.add_checkbutton(label=t[name], variable=var, command=fn)
         sizes = tk.Menu(m, tearoff=0)
         self.size_var = tk.IntVar(self.root, value=s["size"])
-        for n, label in zip(SIZES, t["sizes"]):
+        for n, label in zip(SIZES, SIZE_LABELS[self.lang]):
             sizes.add_radiobutton(label=label, value=n, variable=self.size_var, command=self.set_size)
         m.add_cascade(label=t["size"], menu=sizes)
         m.add_command(label=t["looks"], command=partial(self.go, "/pet"))
@@ -1229,10 +1269,11 @@ class Pet:
             save_state(self.state)
         if before and update_check.is_newer(__version__, before):
             self.happy_until = time.time() + 6
-            self.later("updated", 1500, partial(self.tell, "updated", v=__version__))
+            self.later("updated", 1500, partial(self.tell, "updated_name" if update_check.is_newer(NAMED, before) else "updated", v=__version__))
 
     def run(self):
         self.startup.refresh()
+        self.dress_icons()                        # 从只有袋熊图标的版本更新来的，或者上次没换成
         self.open_tray()
         self.note_version()
         self.refresh()

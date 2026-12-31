@@ -541,7 +541,8 @@ def save_thread_state(conn: sqlite3.Connection, listing: list[dict], me: int | N
         tid, new, have = t["id"], t.get("new_reply_count") or 0, t.get("reply_count") or 0
         # 没读的多了，或者没读的还是那么多、回复却多了（刚在 Ed 上读完一条，马上又来一条）
         if new and tid in was and (new > (was[tid] or 0) or have > total.get(tid, have)):
-            conn.execute("INSERT OR REPLACE INTO thread_news SELECT ?, ?, ?, (SELECT max(created_at) FROM replies WHERE thread_id=?)", (tid, have, ts, tid))
+            conn.execute("INSERT OR REPLACE INTO thread_news SELECT ?, ?, ?, "
+                         "(SELECT created_at FROM replies WHERE thread_id=? ORDER BY julianday(created_at) DESC, id DESC LIMIT 1)", (tid, have, ts, tid))
         elif total.get(tid) != have:
             conn.execute("INSERT INTO thread_news (thread_id, total) VALUES (?,?) ON CONFLICT(thread_id) DO UPDATE SET total=excluded.total", (tid, have))
     conn.executemany(

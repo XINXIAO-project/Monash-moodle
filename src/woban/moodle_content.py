@@ -23,7 +23,7 @@ def page_body(html: str):
     return main.find(cls="generalbox") or main.find(cls="no-overflow")
 
 
-def book_chapters(html: str) -> list[tuple[str, object]]:
+def book_chapters(html: str) -> list[tuple[str, htmldom.Node]]:
     """Book 打印视图里的 [(章节标题, 正文节点)]。"""
     doc = htmldom.parse(html)
     out = []

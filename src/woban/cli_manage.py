@@ -118,15 +118,17 @@ GOODBYE = {
                 "en": "Your files are syncing. Wait until that is done: a few minutes the first time, usually less than one."},
     "claude_kept": {"zh": "没能改 Claude Desktop 的配置，要自己删掉 mcpServers 里的 monash 一项：{path}",
                     "en": "The settings of Claude Desktop could not be changed. Delete the monash entry under mcpServers yourself: {path}"},
-    "window": {"zh": "窝伴打开的学校网页或者登录窗口还开着，先把它们关掉。数据都还没有删。",
-               "en": "A window that Woban opened for a university page or to sign in is still open. Close it first. None of your data has been deleted yet."},
-    "google": {"zh": "没能撤销你给窝伴的 Google 授权，数据都还没有删。联网后再试，或者先到 https://myaccount.google.com/permissions 自己撤销。",
-               "en": "The access you gave Woban on Google could not be ended, so none of your data has been deleted yet. Try again when you are online, or end it yourself first at https://myaccount.google.com/permissions."},
-    "in_use": {"zh": "有的文件正在用，没有删干净：{home}\n关掉从窝伴打开的课件再试，或者自己把这个文件夹删掉。",
-               "en": "Some files are in use and are still there: {home}\nClose the course files you opened from Woban and try again, or delete that folder yourself."},
+    "window": {"zh": "安伴打开的学校网页或者登录窗口还开着，先把它们关掉。数据都还没有删。",
+               "en": "A window that Anban opened for a university page or to sign in is still open. Close it first. None of your data has been deleted yet."},
+    "linked": {"zh": "账号或登录资料使用了符号链接或目录联接。请先检查这些路径，数据都还没有删。",
+               "en": "A profile or sign-in path uses a symbolic link or directory junction. Check the paths before trying again. No data has been deleted."},
+    "google": {"zh": "没能撤销你给安伴的 Google 授权，数据都还没有删。联网后再试，或者先到 https://myaccount.google.com/permissions 自己撤销。",
+               "en": "The access you gave Anban on Google could not be ended, so none of your data has been deleted yet. Try again when you are online, or end it yourself first at https://myaccount.google.com/permissions."},
+    "in_use": {"zh": "有的文件正在用，没有删干净：{home}\n关掉从安伴打开的课件再试，或者自己把这个文件夹删掉。",
+               "en": "Some files are in use and are still there: {home}\nClose the course files you opened from Anban and try again, or delete that folder yourself."},
     "deleted": {"zh": "课件、登录和设置都删掉了。", "en": "Your course files, sign-ins and settings have been deleted."},
-    "ed": {"zh": "还有一件事要你自己做：到 https://edstem.org/au/settings/api-tokens 删掉给窝伴用的 Ed 令牌。",
-           "en": "One thing is left for you to do: delete the Ed token that Woban used, at https://edstem.org/au/settings/api-tokens."},
+    "ed": {"zh": "还有一件事要你自己做：到 https://edstem.org/au/settings/api-tokens 删掉给安伴用的 Ed 令牌。",
+           "en": "One thing is left for you to do: delete the Ed token that Anban used, at https://edstem.org/au/settings/api-tokens."},
     "own_folder": {"zh": "除了你自己选的这个文件夹，里面的东西没有动：{folder}", "en": "Except for this folder, which you chose yourself: {folder}"},
 }
 
@@ -207,12 +209,30 @@ def delete_all_data(home: Path, secrets: Path) -> bool:
     没删干净就照实说：里面有登录信息，不能让人以为已经没了。"""
     import shutil
     from . import cli_profile, google_export, paths, site_window
-    from .home import resolve_home
-    people = [home, *sorted(d for d in (home / "profiles").glob("*") if d.is_dir())]
-    if not _settles(lambda: not any(site_window._running(f) for p in people for f in cli_profile._sessions(p))):
+    from .home import checked_sessions, is_directory_link, resolve_home
+    root = home / "profiles"
+    people: list[Path] = []
+
+    def windows_closed() -> bool:
+        # 等待时可能在新账号下打开网页。吊销授权也要用最后一次检查过的账号列表。
+        nonlocal people
+        if any(is_directory_link(p) for p in (home, root, secrets)):
+            raise ValueError("账号或登录资料使用了链接")
+        people = [home, *sorted(d for d in root.glob("*") if d.is_dir())]
+        return not any(site_window._running(f) for p in people for f in checked_sessions(p))
+
+    try:
+        closed = _settles(windows_closed)
+    except ValueError:
+        _goodbye("linked")
+        return False
+    if not closed:
         _goodbye("window")                        # 开着的浏览器占着它的登录信息，删不掉，退出时还会再写一遍
         return False
     folders = [secrets, *(p / "secrets" for p in people[1:])]
+    if any((folder / token).is_symlink() for folder in folders for token in cli_profile.TOKENS):
+        _goodbye("linked")
+        return False
     try:
         for folder in folders:
             for token in cli_profile.TOKENS:

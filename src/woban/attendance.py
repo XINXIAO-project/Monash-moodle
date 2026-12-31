@@ -60,16 +60,18 @@ def _take(browser, urls):
             for c in browser.all_cookies() if (c.get("domain") or "").lstrip(".").lower() == host] or None
 
 
-def sign_in(interactive=True, timeout=600):
+def sign_in(interactive=True, timeout=600, fresh=False):
     """在专用窗口里登录考勤（见 browser_login.visit）。Okta 还认得那个窗口的话，在后台就能登好。不经手密码，也不代答 MFA。
 
     正好有别的登录在用专用窗口时抛 LoginBusy：不是登录过期，过一会儿再来就行。
+    fresh=True：窗口里原来的登录还没过期也不用它，换一份新的。
     """
     from . import attendance_auto, attendance_http, attendance_session, browser_login
     attendance_http.reach()
     try:
         cookies = browser_login.visit(ORIGIN + "/student/Default.aspx", _take, lambda found: found,
-                                      interactive=interactive, timeout=timeout, log=lambda *_: None)
+                                      interactive=interactive, timeout=timeout, log=lambda *_: None,
+                                      forget=urllib.parse.urlsplit(ORIGIN).hostname or "" if fresh else "")
     except browser_login.LoginBusy:
         raise
     except browser_login.LoginFailed as e:
@@ -229,9 +231,9 @@ def _read_fast(keys):
         return None
 
 
-def _read_browser(keys, script):
+def _read_browser(keys: list[str], script: str) -> dict[str, list[dict] | None]:
     """开一次 Units.aspx，在 #daySel 里一天一天切，不每天重新加载。"""
-    out = {}
+    out: dict[str, list[dict] | None] = {}
     with browser() as context:
         page = context.new_page()
         opened = False

@@ -65,7 +65,7 @@ jobs:
           "$py" scripts/smoke_test.py "$exe" "$VERSION"
 
   version-bump:
-    # 版本号不变，装好的窝伴就不会提示更新：改了代码要连版本号一起改
+    # 版本号不变，装好的安伴就不会提示更新：改了代码要连版本号一起改
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -82,4 +82,4 @@ jobs:
           new=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/woban/__init__.py)
           echo "main: $old  →  这个 PR: $new"
           python3 -c "import sys; p=lambda v: tuple(int(x) for x in v.split('.')); sys.exit(0 if p('$new') > p('$old') else 1)" \
-            || { echo "::error file=src/woban/__init__.py::改了 src/ 就把 __version__ 加一（修 bug 加最后一位，加功能加中间一位），不然装好的窝伴不会提示更新"; exit 1; }
+            || { echo "::error file=src/woban/__init__.py::改了 src/ 就把 __version__ 加一（修 bug 加最后一位，加功能加中间一位），不然装好的安伴不会提示更新"; exit 1; }

@@ -18,7 +18,8 @@ from pathlib import Path
 logging.getLogger("pypdf").setLevel(logging.ERROR)   # 课件 PDF 常有小毛病，pypdf 会刷一堆警告
 
 
-_pdf_cache = OrderedDict()
+_PdfKey = tuple[str, int, int, str | None, int | None, int | None]
+_pdf_cache: OrderedDict[_PdfKey, tuple[str, ...]] = OrderedDict()
 _pdf_cache_lock = threading.Lock()
 PDF_CACHE_CHARS = 8_000_000
 

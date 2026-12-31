@@ -1,6 +1,6 @@
 name: release
 
-# 发布一个新版本。装着的窝伴会自己发现它，提醒用户点“更新”（见 docs/releasing.md）。
+# 发布一个新版本。装着的安伴会自己发现它，提醒用户点“更新”（见 docs/releasing.md）。
 #   网页上：Actions → release → Run workflow，版本号就用 __version__ 里的那个；
 #   或者推一个 tag：git tag v1.1.0 && git push origin v1.1.0
 # 版本号对得上、CHANGELOG 写了、全部测试过了，才建 GitHub Release。不上传 PyPI。
@@ -81,8 +81,9 @@ jobs:
         run: |
           v="${{ needs.check.outputs.version }}"
           uv run --no-project scripts/check_dist.py dist "$v" --write-checksums dist/SHA256SUMS.txt
-          uv run --no-project scripts/release_files.py zip dist/Woban.zip          # README 里的下载链接
-          (cd dist && sha256sum Woban.zip >> SHA256SUMS.txt)
+          uv run --no-project scripts/release_files.py zip dist/Anban.zip          # README 里的下载链接
+          cp dist/Anban.zip dist/Woban.zip                                          # 改名以前的下载链接，别人那里还存着
+          (cd dist && sha256sum Anban.zip Woban.zip >> SHA256SUMS.txt)
           uv run --no-project scripts/release_files.py notes "$v" > notes.md
           # 在网页上直接发布的，Release 已经有了，只补上安装包
           if gh release view "v$v" >/dev/null 2>&1; then

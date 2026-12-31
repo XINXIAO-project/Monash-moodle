@@ -39,6 +39,7 @@ def run_once(log=None) -> dict:
     """续期一次；过期了就无界面重新登录。结果写进 status.json 的 keepalive_service。"""
     log = log or _log
     settings = load_settings()
+    result: dict[str, str | int | None]
     if settings.get("materials_only"):
         result = {"result": "skipped", "detail": "只导课程资料模式不续期"}
     else:
@@ -97,8 +98,8 @@ def check_update(send=None) -> bool:
         if not info:
             return False
         zh = system_lang() == "zh"
-        title = (f"窝伴：{'重要更新' if info['important'] else '有新版本'} {info['version']}" if zh
-                 else f"Woban: {'important update' if info['important'] else 'new version'} {info['version']}")
+        title = (f"安伴：{'重要更新' if info['important'] else '有新版本'} {info['version']}" if zh
+                 else f"Anban: {'important update' if info['important'] else 'new version'} {info['version']}")
         notes = info["notes"].get("zh" if zh else "en") or next(iter(info["notes"].values()), "")
         how = "点桌面上的桌宠，再点“更新”" if zh else "Click the pet on your desktop, then press Update"
         body = f"{notes}\n{how}" if notes else how
@@ -111,7 +112,7 @@ def check_update(send=None) -> bool:
 def system_lang() -> str:
     """系统界面语言是中文就返回 zh。launchd 和任务计划程序里没有 LANG，要直接问系统。"""
     try:
-        if _platform() == "windows":
+        if sys.platform == "win32":
             import ctypes
             return "zh" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x04 else "en"
         if _platform() == "mac":
@@ -153,7 +154,7 @@ def notify(title: str, body: str, run=subprocess.run) -> bool:
         import shutil
         if not shutil.which("notify-send"):
             return False
-        r = run(["notify-send", "--app-name=Woban", "--", title, body], capture_output=True, timeout=15)
+        r = run(["notify-send", "--app-name=Anban", "--", title, body], capture_output=True, timeout=15)
     return r.returncode == 0
 
 
@@ -187,8 +188,8 @@ def command() -> list[str]:
     Windows 要不带窗口地启动，否则每 20 分钟会闪一下黑窗口。
     """
     import shutil
-    if _platform() != "windows" and shutil.which("monash"):
-        return [str(Path(shutil.which("monash")).resolve()), "keepalive", "run"]
+    if _platform() != "windows" and (exe := shutil.which("monash")):
+        return [str(Path(exe).resolve()), "keepalive", "run"]
     return windowless([sys.executable, "-m", "woban.keepalive_service"])
 
 
@@ -226,12 +227,12 @@ def build_plist(cmd: list[str], minutes: int) -> str:
 def build_task_xml(cmd: list[str], minutes: int, start: datetime | None = None) -> str:
     """任务计划程序的任务定义。用 XML 而不是 schtasks /SC MINUTE，因为后者默认“只在接通电源时运行”，
     笔记本用电池时就不续期了。"""
-    start = (start or datetime.now()).replace(microsecond=0).isoformat()
+    start_time = (start or datetime.now()).replace(microsecond=0).isoformat()
     args = subprocess.list2cmdline(cmd[1:])
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Woban: keep the Moodle login alive (monash keepalive uninstall removes this)</Description>
+    <Description>Anban: keep the Moodle login alive (monash keepalive uninstall removes this)</Description>
   </RegistrationInfo>
   <Triggers>
     <TimeTrigger>
@@ -239,7 +240,7 @@ def build_task_xml(cmd: list[str], minutes: int, start: datetime | None = None) 
         <Interval>PT{minutes}M</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
-      <StartBoundary>{start}</StartBoundary>
+      <StartBoundary>{start_time}</StartBoundary>
       <Enabled>true</Enabled>
     </TimeTrigger>
   </Triggers>
@@ -275,8 +276,8 @@ def build_task_xml(cmd: list[str], minutes: int, start: datetime | None = None) 
 def build_units(cmd: list[str], minutes: int) -> dict[str, str]:
     """Linux 的 systemd 用户定时器，两个文件：做什么、多久做一次。"""
     line = " ".join('"' + word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"' for word in cmd)
-    return {"woban-keepalive.service": f"[Unit]\nDescription=Woban: keep the Moodle login alive\n\n[Service]\nType=oneshot\nExecStart={line}\n",
-            "woban-keepalive.timer": (f"[Unit]\nDescription=Woban: keep the Moodle login alive\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec={minutes}min\n"
+    return {"woban-keepalive.service": f"[Unit]\nDescription=Anban: keep the Moodle login alive\n\n[Service]\nType=oneshot\nExecStart={line}\n",
+            "woban-keepalive.timer": (f"[Unit]\nDescription=Anban: keep the Moodle login alive\n\n[Timer]\nOnActiveSec=1min\nOnUnitActiveSec={minutes}min\n"
                                       "\n[Install]\nWantedBy=timers.target\n")}
 
 

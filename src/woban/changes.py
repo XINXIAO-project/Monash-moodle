@@ -5,9 +5,11 @@ import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 
 from .paths import DATA_DIR, load_settings
+from .timestamps import parse_iso
 
 DB = DATA_DIR / "changes.db"
 
@@ -81,7 +83,7 @@ def _file_snapshots(scope: str, rows: list[dict], root: Path) -> None:
     observe(scope, items)
 
 
-def files(con, cid: int, code: str, root: Path) -> None:
+def files(con, cid: int, code: str | None, root: Path) -> None:
     from .moodlelib import BASE_URL
     items = []
     for row in con.execute("SELECT source,path,title,cmid FROM files WHERE course_id=? AND removed_at IS NULL", (cid,)):
@@ -106,7 +108,7 @@ def deadlines(items: list[dict]) -> None:
     if load_settings().get("materials_only"):
         return
     # 日历来源间 id 不同，只比较相同来源的快照。
-    by_source = {}
+    by_source: dict[str, list[dict]] = {}
     for d in items:
         if d.get("id") is None:
             continue
@@ -131,21 +133,31 @@ def staff(conn, thread_id: int, cid: int, title: str, url: str, root_staff: bool
     observe(f"ed:{thread_id}", items)
 
 
+def from_ed(change: dict) -> bool:
+    """旧版变更表没有来源列。老师的帖子、回复和 Ed Lessons 课件都来自 Ed。"""
+    kind = change.get("kind") or ""
+    return (kind.startswith("staff_") or
+            kind.startswith("file_") and (change.get("url") or "").startswith("https://edstem.org/au/courses/"))
+
+
 def recent(since: str | None = None, limit: int = 30) -> list[dict]:
     if not DB.exists():
         return []
     if since is None:
         from .jobs import read_status
         since = read_status().get("sync_started_at") or datetime.now(timezone.utc).isoformat()
-    since = datetime.fromisoformat(since.replace("Z", "+00:00"))
-    if since.tzinfo is None:
+    start = parse_iso(since)
+    if start.tzinfo is None:
         raise ValueError("变更起始时间必须带时区")
     con = _connect()
     try:
         sql = "SELECT at,kind,course,title,url,before,after FROM changes WHERE at >= ?"
-        if load_settings().get("materials_only"):
+        settings = load_settings()
+        if settings.get("materials_only"):
             sql += " AND (kind LIKE 'file_%' OR kind LIKE 'assignment_%')"
-        return [dict(r) for r in con.execute(sql + " ORDER BY id DESC LIMIT ?",
-                                             (since.astimezone(timezone.utc).isoformat(), max(1, min(limit, 100))))]
+        rows = con.execute(sql + " ORDER BY id DESC", (start.astimezone(timezone.utc).isoformat(),))
+        use_ed = settings.get("use_ed", True)
+        visible = (r for r in map(dict, rows) if use_ed or not from_ed(r))
+        return list(islice(visible, max(1, min(limit, 100))))
     finally:
         con.close()

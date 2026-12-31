@@ -1,4 +1,4 @@
-# Woban
+# Anban
 
 **English** · [中文](README.zh-CN.md)
 
@@ -11,25 +11,25 @@ A pet that lives on your desktop and keeps an eye on your Monash Moodle and Ed: 
 </tr>
 </table>
 
-<sub>The course data in these pictures is made up. The name is the pinyin of 窝伴, "burrow companion", and sounds a little like wombat.</sub>
+<sub>The course data in these pictures is made up. The name is the pinyin of 安伴: 安 as in peace of mind, 伴 as in company. Up to version 1.0.5 it was called Woban, 窝伴.</sub>
 
 ## Installation
 
 You need Chrome, Edge or Brave. You do not need administrator rights.
 
-1. **Download** [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip) and unzip the whole folder (right-click, **Extract All**).
+1. **Download** [Anban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Anban.zip) and unzip the whole folder (right-click, **Extract All**).
 2. **Double-click the installer** in that folder. On Windows it is `Install-Windows`, on a Mac `Install-Mac`. On Linux, right-click `Install-Linux` and choose **Run as a Program**. The first time takes a few minutes. When it is done, your pet appears at the bottom right of your screen.
 3. **Follow your pet.** Give it a name, then sign in to Moodle, connect Ed, check your units and sync once.
 
 <img src="docs/screenshots/desk-setup-en.png" alt="The first-run guide: name your pet, then four steps: sign in to Moodle, connect Ed, check your units and the first sync">
 
-> If Windows says it protected your PC, choose **More info**, then **Run anyway**. If a Mac refuses to open the file, go to System Settings → Privacy & Security and choose **Open Anyway** at the bottom. If it asks whether Terminal may use your Downloads folder, allow it. So far people have only used Woban on Windows. Installing, using and updating it on a Mac and on Linux is checked by an automatic test, so please tell us if something goes wrong there.
+> If Windows says it protected your PC, choose **More info**, then **Run anyway**. If a Mac refuses to open the file, go to System Settings → Privacy & Security and choose **Open Anyway** at the bottom. If it asks whether Terminal may use your Downloads folder, allow it. So far people have only used Anban on Windows. Installing, using and updating it on a Mac and on Linux is checked by an automatic test, so please tell us if something goes wrong there.
 
-Signing in to Moodle opens a separate window where you sign in to Monash as usual (Okta and MFA). Your password is never seen or stored. **Keep me signed in** is ticked for you; untick it on a shared computer. This one sign-in also covers OnTrack and attendance, and while the university still remembers it, Woban signs in again by itself.
+Signing in to Moodle opens a separate window where you sign in to Monash as usual (Okta and MFA). Your password is never seen or stored. **Keep me signed in** is ticked for you; untick it on a shared computer. This one sign-in also covers OnTrack and attendance, and while the university still remembers it, Anban signs in again by itself.
 
 ## Everyday use
 
-Click your pet to see what is due in the next 7 days. The buttons under the list open the matching page. Double-clicking the Woban icon on your desktop opens it too.
+Click your pet to see what is due in the next 7 days. The buttons under the list open the matching page. Double-clicking the Anban icon on your desktop opens it too.
 
 | To | Choose |
 | --- | --- |
@@ -48,7 +48,7 @@ Click your pet to see what is due in the next 7 days. The buttons under the list
 
 <img src="docs/screenshots/desk-search-en.png" alt="Search results from file names, the text of course files with page numbers, and Ed posts">
 
-It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; do those on the websites. The one thing it can do for you is check in to a class, and only after you confirm. Buttons and links marked ↗ open the original site. Moodle, OnTrack and attendance open in a window of Woban's own that is already signed in; the others open in your usual browser, where you may need to sign in once.
+It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; do those on the websites. The one thing it can do for you is check in to a class, and only after you confirm. Buttons and links marked ↗ open the original site. Moodle, OnTrack and attendance open in a window of Anban's own that is already signed in; the others open in your usual browser, where you may need to sign in once.
 
 ### When it speaks up
 
@@ -58,13 +58,13 @@ It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; 
 - new replies to posts you wrote or watch
 - an expired Moodle sign-in, with a button to sign in again
 - a class today that you have not checked in to, and OnTrack tasks to resubmit or new messages from your tutor, once you have connected them
-- a new version of Woban
+- a new version of Anban
 
 Apart from drafts, it says each thing once. It can only remind you while your computer is on and your pet is running. At night it only speaks when something is due within 3 hours or a draft has just passed its due date, and on Windows it hides while an app is full screen. While it is minimised, reminders come as Windows notifications.
 
 ### Looks and moves
 
-Right-click your pet and choose **Looks and moves**. Pick a wombat, koala, little penguin, cockatoo, kangaroo, echidna or ginger cat, and the one on your desktop changes right away.
+Right-click your pet and choose **Looks and moves**. Pick a wombat, koala, little penguin, cockatoo, kangaroo, echidna or ginger cat, and the one on your desktop changes right away, together with its icons.
 
 It has 17 moves in eight groups: study, sport, music, food and drink, play, rest, saying hello and walking. Click one to see it, and switch off the groups you do not like. It does one by itself every minute or two, and only studies with you when something is due within 24 hours. At night it sleeps, and it also keeps still when you choose **Do not disturb today**.
 
@@ -86,7 +86,7 @@ These are off until you choose **Connect** next to them in **Settings**, under *
 
 <img src="docs/screenshots/desk-ontrack-en.png" alt="The OnTrack page: tasks that need attention first, then one folder per unit">
 
-Google says that it has not verified this app when you connect your mail. That is because Woban has not been through Google's review yet. The app name should be **窝伴 Woban**; stop if it is anything else. Until that review Google lets 100 people in total connect their mail. If it turns you away, everything else still works. Your mail comes straight from Google and is not saved on your computer. To go on, choose **Advanced**, then **Go to 窝伴 Woban (unsafe)**. If you also use Woban in an AI app, that app can read what you connect here. To remove a sign-in and its data from your computer, choose **Manage**, then **Disconnect**.
+Google says that it has not verified this app when you connect your mail. That is because Anban has not been through Google's review yet. The app name should be **安伴 Anban** or its earlier name, **窝伴 Woban**; stop if it is anything else. Until that review Google lets 100 people in total connect their mail. If it turns you away, everything else still works. Your mail comes straight from Google and is not saved on your computer. To go on, choose **Advanced**, then **Go to … (unsafe)** at the bottom. If you also use Anban in an AI app, that app can read what you connect here. To remove a sign-in and its data from your computer, choose **Manage**, then **Disconnect**.
 
 ## Use it with an AI app
 
@@ -115,11 +115,12 @@ Start with **Check** at the bottom of **Settings**. It tests each part and puts 
 
 | Problem | Fix |
 | --- | --- |
+| The sign-in window closes immediately on a Mac | Update Anban. If you configured a browser path, check that it points to the executable inside the app, such as `Google Chrome.app/Contents/MacOS/Google Chrome`. A symbolic link to that file also works |
 | Moodle sign-in expired | Click your pet and choose **Sign in to Moodle** |
-| Okta Verify asks again | The university ends a sign-in after some hours, for example overnight. One sign-in in Woban's window is enough for Moodle, OnTrack and attendance; leave **Keep me signed in** ticked there. Pages in your usual browser need a sign-in of their own, so let them open in **Woban's window** (in **Settings**) |
+| Okta Verify asks again | The university ends a sign-in after some hours, for example overnight. One sign-in in Anban's window is enough for Moodle, OnTrack and attendance; leave **Keep me signed in** ticked there. Pages in your usual browser need a sign-in of their own, so let them open in **Anban's window** (in **Settings**) |
 | Ed token stopped working, or you want a new one | **Settings**, then **Change token** |
-| The pet is gone | Double-click Woban on your desktop. With **Start with the computer** switched on in **Settings**, it is there every time you sign in to your computer |
-| Smart App Control blocks the installer, without a **Run anyway** | Some new Windows 11 computers block installer files like ours when they come from the internet. Right-click the `Woban.zip` you downloaded, choose **Properties**, tick **Unblock**, and unzip it again. We have no such computer to try it on, so tell us if it still does not work |
+| The pet is gone | Double-click Anban on your desktop. With **Start with the computer** switched on in **Settings**, it is there every time you sign in to your computer |
+| Smart App Control blocks the installer, without a **Run anyway** | Some new Windows 11 computers block installer files like ours when they come from the internet. Right-click the `Anban.zip` you downloaded, choose **Properties**, tick **Unblock**, and unzip it again. We have no such computer to try it on, so tell us if it still does not work |
 | The installer says the program is in use | Quit Claude and other connected apps completely (on Windows, right-click the tray icon), then double-click the installer again |
 | A file does not show up in search | Sync once. Scanned PDFs and files over 30 MB (except zips) cannot be searched by content. Text that is only on a Moodle or Ed page is not saved, so look for it there. Files over the size limit are not downloaded; raise the limit in **Settings** |
 
@@ -129,7 +130,7 @@ Still stuck? Open an [issue](https://github.com/XINXIAO-project/Monash-moodle/is
 
 When a new version is out, your pet tells you. Press **Update** on its card, in **Settings** or in the menu of its icon. It installs the new version in a minute or two and opens again by itself. Your data, sign-ins and your pet's name and look stay, and if something goes wrong the old version stays too. To look for one right away, choose **Settings**, **Check for updates**.
 
-Updates come from the [releases](https://github.com/XINXIAO-project/Monash-moodle/releases) of this project. You can also update by hand: download [Woban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Woban.zip) again, unzip it and open the `Install` file for your system in it.
+Updates come from the [releases](https://github.com/XINXIAO-project/Monash-moodle/releases) of this project. You can also update by hand: download [Anban.zip](https://github.com/XINXIAO-project/Monash-moodle/releases/latest/download/Anban.zip) again, unzip it and open the `Install` file for your system in it.
 
 To uninstall, open `Uninstall-Windows`, `Uninstall-Mac` or `Uninstall-Linux` in the folder you downloaded. If it is gone, download it again. It first asks whether to delete your files and sign-ins as well. The small program uv that the installer uses stays, because other programs may need it.
 
@@ -147,11 +148,17 @@ Everything above works without commands. If you like a terminal, or need one of 
 | `monash export FIT2102` | Pack everything for one unit into a zip; add `--dir` for a folder |
 | `monash semester` | Show this week; add `--ics name.ics` to export a calendar |
 | `monash config` | Every setting, such as `monash config skip_types images,audio` to skip images and audio |
-| `monash move D:\Woban` | Move all data to another drive (quit the pet and your AI apps first) |
+| `monash move D:\Anban` | Move all data to another drive (quit the pet and your AI apps first) |
 | `monash keepalive install` | Stay signed in to Moodle while the pet is closed |
 | `monash connect codex` | Connect an AI app: `codex`, `cursor`, `vscode`, `windsurf`, `gemini` or `hermes` |
 | `monash doctor` | Health check |
 | `monash help` | Everything it can do, with example questions |
+
+`monash ed new FIT2102` remembers where you stopped for that unit. Run it again for the next page. The all-units list has its own progress. Use `--peek` to look without advancing or `--since 7d` to review the past week.
+
+AI apps share a separate MCP reading position. `list_ed_updates` returns up to 100 new threads and 100 previously seen threads with new replies per page. If the previews are too long, `omitted_replies` tells you how many replies were left out. Pass the thread’s `ref` to `read_ed_thread` to read them.
+
+If you no longer use Ed, run `monash config use_ed false`. This stops Ed sync and account checks and hides Ed items from To do after it refreshes. Your token and downloaded files stay on this computer. Run `monash config use_ed true` to resume.
 
 To install by command you need [uv](https://docs.astral.sh/uv/getting-started/installation/) and [git](https://git-scm.com/downloads):
 
@@ -167,7 +174,7 @@ monash uninstall
 uv tool uninstall woban
 ```
 
-> **Install from here only.** We do not publish a package on PyPI or offer Woban anywhere else.
+> **Install from here only.** We do not publish a package on PyPI or offer Anban anywhere else.
 
 ### Units with more than one Ed course
 
@@ -215,10 +222,13 @@ To have several components, list them together, for example `[gmail,attendance,m
 ```bash
 uv sync
 uv run pytest -q
+uv run --with mypy==2.4.1 python scripts/mypy_ratchet.py
 uvx ruff@0.6.9 check src tests
 ```
 
 Tests use made-up data and never go online. When you try things out, point `WOBAN_HOME` at an empty folder so your real data is not touched. The rules are in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md), the code layout is in [ARCHITECTURE.md](docs/ARCHITECTURE.md), and every release is described in [CHANGELOG.md](CHANGELOG.md).
+
+The macOS cleanup tests in `tests/test_mac_lifecycle.py` run on all platforms with simulated system calls. The menu bar and window tests in `tests/test_tray_mac.py` need a Mac desktop. The launch configuration test runs wherever `plutil` is on the path. The profile tests exercise actual Windows directory junctions or POSIX symbolic links. They also check that profile removal stops when a window is still open or the session list changes during confirmation.
 
 ## License
 

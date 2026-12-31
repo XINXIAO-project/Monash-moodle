@@ -43,6 +43,10 @@ def record_login() -> None:
     _save(data)
 
 
+def hours_since_login() -> float:
+    return (time.time() - float(_load().get("login_at") or 0)) / 3600
+
+
 def record_ok() -> None:
     data = _load()
     data["last_ok"] = time.time()

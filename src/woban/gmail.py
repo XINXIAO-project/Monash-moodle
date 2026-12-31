@@ -294,9 +294,11 @@ def message_content(message: dict) -> dict:
     """Extract bodies and attachment metadata; retain the full payload separately."""
     payload = message.get("payload", {})
     headers = {h["name"].lower(): h.get("value", "") for h in payload.get("headers", [])}
-    plain, html, attachments = [], [], []
+    plain: list[str] = []
+    html: list[str] = []
+    attachments: list[dict] = []
 
-    def walk(part):
+    def walk(part: dict) -> None:
         body = part.get("body", {})
         mime = part.get("mimeType", "")
         filename = part.get("filename", "")
@@ -645,7 +647,7 @@ def sync(client: Client, store: Store, *, query="newer_than:90d", page_limit=5) 
                     **store.status(),
                 }
             raise
-        fetched = {}
+        fetched: dict[str, dict | None] = {}
         for message_id, (kind, labels) in sorted(changes.items()):
             if (
                 kind == "labels"
@@ -667,10 +669,11 @@ def sync(client: Client, store: Store, *, query="newer_than:90d", page_limit=5) 
         with _write(con):
             for message_id, (kind, labels) in sorted(changes.items()):
                 if message_id in fetched:
-                    if fetched[message_id] is None:
+                    fetched_message = fetched[message_id]
+                    if fetched_message is None:
                         store.tombstone(message_id)
                     else:
-                        store.put(fetched[message_id])
+                        store.put(fetched_message)
                 elif kind == "deleted":
                     store.tombstone(message_id)
                 else:

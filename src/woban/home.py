@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -30,6 +31,35 @@ def resolve_home(environ=os.environ, location_file: Path = LOCATION_FILE, defaul
         return default
     return home if home.is_absolute() else default
 
+
+def is_directory_link(path: Path) -> bool:
+    """Python 3.10 还没有 Path.is_junction。只拦会重定向目录的链接，保留普通云盘占位目录。"""
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    if sys.platform == "win32":
+        return info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    return False
+
+
+def checked_profile_path(base: Path, name: str) -> Path:
+    target = base / "profiles" / validate_profile(name)
+    if is_directory_link(target.parent) or is_directory_link(target):
+        raise ValueError("profile 目录不能是符号链接或目录联接")
+    return target
+
+
+def checked_sessions(target: Path) -> list[Path]:
+    """凭据、专用登录窗口、点开学校网页的窗口（见 site_window）。"""
+    if is_directory_link(target):
+        raise ValueError("profile 目录不能是符号链接或目录联接")
+    folders = [target / "secrets", target / "browser-profile", *sorted(target.glob("pages-[0-9]*"))]
+    if any(is_directory_link(folder) for folder in folders):
+        raise ValueError("登录或会话目录不能是符号链接或目录联接，请先手动检查")
+    return folders
 
 
 def validate_profile(name: str) -> str:

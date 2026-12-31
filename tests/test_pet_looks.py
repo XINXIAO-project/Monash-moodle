@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from woban import desk, desk_pages, jobs, pet, pet_alerts, pet_art, pet_looks, pet_moves, update_check
+from woban import desk, desk_pages, jobs, pet, pet_alerts, pet_art, pet_looks, pet_moves, shortcut, update_check
 from woban.pet_looks import BODY_H, BODY_W, DEFAULT, LEFT, LOOKS, TOP, H, W
 from woban.pet_moves import MOVES, PACKS, THINGS
 
@@ -76,6 +76,21 @@ def test_pictures_and_icons_follow_the_look():
     assert data != pet_art.strip("cat", "read") and pet_art.strip("koala", "read") is data            # 画过的不再画
     for make in (lambda look: pet_art.ico((16, 32), look), lambda look: pet_art.png(36, look), lambda look: pet_art.argb(22, look)):
         assert len({make(look) for look in LOOKS}) == len(LOOKS)
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_icons_of_every_size_show_the_whole_animal(look):
+    """任务栏右下角的只有 16 到 24，也要是完整的一只，不能切掉耳朵和帽子；桌面上的 48 要放得满，不能缩在中间。"""
+    def shape(rows):
+        xs, ys = zip(*((x, y) for y, row in enumerate(rows) for x, colour in enumerate(row) if colour))
+        wide, tall = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        return wide / tall, len(xs) / (wide * tall), max(wide, tall)
+    whole = shape(pet_art.portrait(look=look))
+    for size in (16, 20, 22, 24, 30, 32, 36, 40, 48, 60, 64, 72, 96, 256):
+        rows = pet_art._square(size, look)
+        got = shape(rows)
+        assert len(rows) == size and {len(row) for row in rows} == {size} and len(pet_art.argb(size, look)) == 4 * size * size
+        assert abs(got[0] / whole[0] - 1) < 0.05 and abs(got[1] - whole[1]) < 0.06 and got[2] > 0.7 * size, (size, got, whole)
 
 
 # ---------------------------------------------------------------- 网页
@@ -176,6 +191,29 @@ def p(monkeypatch):
 
 def _shown(p):
     return next(key for key, image in p.images.items() if image is p.label.image)
+
+
+def _worn(monkeypatch, start):
+    """start 做完以后，桌面上的图标依次换成了哪些形象。换图标的是另一个线程。"""
+    worn = []
+    monkeypatch.setattr(shortcut, "wear", lambda look: (time.sleep(0.05), worn.append(look)))
+    count, end = start(), time.monotonic() + 10
+    while len(worn) < count and time.monotonic() < end:
+        time.sleep(0.01)
+    return worn
+
+
+def test_the_icons_on_the_desktop_change_too(p, monkeypatch):
+    def change():
+        for look in ("koala", "cat"):                           # 连着点了两个，最后留下的是后一个
+            p.state["look"] = look
+            p.tick()
+        return 2
+    assert _worn(monkeypatch, change)[-1] == "cat"
+    for name in ("open_tray", "refresh", "tick", "later"):
+        monkeypatch.setattr(p, name, lambda *a: None)
+    monkeypatch.setattr(p.root, "mainloop", lambda: None)
+    assert _worn(monkeypatch, lambda: p.run() or 1) == ["cat"]                # 从只有袋熊图标的版本更新来的，打开以后也就对了
 
 
 def test_a_new_look_appears_at_once_and_waves(p):

@@ -126,7 +126,7 @@ only when its key changes. `pet_alerts.arrivals` makes the keys and `pet_alerts.
 - Ed says that there is a new reply before its text is synced. `thread_news` keeps when that was first
   noticed, so the item does not count twice.
 - Something is seen when it is on the screen in the to-do list, when its page or file is opened from
-  Woban, or, for mail, when the mail page is opened. Posts and announcements read on Ed and mail read in
+  Anban, or, for mail, when the mail page is opened. Posts and announcements read on Ed and mail read in
   Gmail stop counting as well. Moodle does not say which announcements were read there.
 - An older letter that moves up into the newest 5 is not new mail.
 - A page that Moodle refuses to show, such as a forum for another campus, is skipped on its own and the

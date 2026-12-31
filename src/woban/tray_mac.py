@@ -12,7 +12,7 @@ from typing import Any
 from .keepalive_service import notify
 
 ACCESSORY = 1              # 不在程序坞里占位置，只留菜单栏图标
-_choose: Callable[[int], None] = lambda number: None
+_choose: Callable[[int], None] | None = None
 _target: Any = None
 
 
@@ -25,7 +25,8 @@ def _menu_target() -> Any:
         class WobanMenuTarget(NSObject, auto_rename=True):  # type: ignore[call-arg]
             @objc_method
             def choose_(self, sender) -> None:
-                _choose(int(sender.tag))
+                if _choose is not None:
+                    _choose(int(sender.tag))
         _target = WobanMenuTarget.alloc().init()
     return _target
 
@@ -45,13 +46,17 @@ class Tray:
         item_class.declare_property("button")
         self.bar = bar_class.systemStatusBar
         self.item = self.bar.statusItemWithLength(-1.0)         # 宽度跟着图标
-        self.button = self.item.button
-        self.dress(icon)
-        self.button.setToolTip(tip)
-        _choose = self._chosen
-        self._build()
         self.shown = True
-        application.sharedApplication.setActivationPolicy(ACCESSORY)
+        try:
+            self.button = self.item.button
+            self.dress(icon)
+            self.button.setToolTip(tip)
+            self._build()
+            application.sharedApplication.setActivationPolicy(ACCESSORY)
+        except Exception:
+            self.close()
+            raise
+        _choose = self._chosen
 
     def dress(self, icon: Path, look: str = "") -> None:
         """图标用这张图。"""
@@ -77,7 +82,7 @@ class Tray:
         self.item.setMenu(menu)
 
     def _chosen(self, number: int) -> None:
-        if 0 <= number < len(self.items):
+        if self.shown and 0 <= number < len(self.items):
             self.put(self.items[number][0])
 
     def update(self, tip: str, items: list[tuple[str, str]]) -> None:
@@ -94,6 +99,9 @@ class Tray:
         return True
 
     def close(self) -> None:
+        global _choose
         if self.shown:
             self.shown = False
+            if _choose == self._chosen:
+                _choose = None
             self.bar.removeStatusItem(self.item)

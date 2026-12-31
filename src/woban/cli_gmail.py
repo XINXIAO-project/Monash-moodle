@@ -47,6 +47,8 @@ def run(args):
 
 
 def _run(args):
+    if args.gcmd == "sync" and args.pages < 1:
+        raise ValueError("--pages 至少为 1")
     if args.gcmd == "forget":
         result = {"deleted": gmail.forget_mirror(), "note": "Only the copies on this computer; Gmail keeps everything"}
     elif args.gcmd == "login":
@@ -113,21 +115,22 @@ def _run(args):
 
 def _sync(client, store, args):
     if store.path is None:
-        print("不用同步：窝伴每次直接从 Gmail 读收件箱里最新的 5 封，不存在电脑上。\n"
+        print("不用同步：安伴每次直接从 Gmail 读收件箱里最新的 5 封，不存在电脑上。\n"
               "想在电脑上留一份能离线搜的副本，才用 --query 说明范围，比如 monash gmail sync --query newer_than:60d。", file=sys.stderr)
         return store.status()
     args.query = store.state("query") if args.query is None else args.query
     # 一次只下一页，下完打印一行进度。每页和它的游标一起提交，中途出错时前面的页已经存好，
     # 再运行一次会从出错那页接着下。
     print("正在下载邮件，第一次可能要几分钟（每页最多 100 封）…", file=sys.stderr)
-    result, done = None, 0
+    page, done = 1, 0  # _run 在打开本地副本前已确认至少请求一页
     try:
-        for page in range(1, args.pages + 1):
+        while True:
             result = gmail.sync(client, store, query=args.query, page_limit=1)
             done += result.get("processed", 0)
             print(f"  第 {page} 页：这次处理了 {done} 封，本地一共 {result['cached_messages']} 封", file=sys.stderr)
-            if result["status"] != "more_pending":
+            if result["status"] != "more_pending" or page >= args.pages:
                 break
+            page += 1
     except gmail.GmailError:
         print("同步中断了。已经下载的页都保存好了，再运行一次 monash gmail sync 会从断点继续。", file=sys.stderr)
         raise

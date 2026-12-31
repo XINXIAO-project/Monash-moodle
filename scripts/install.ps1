@@ -47,10 +47,10 @@ if ($uv) {
 }
 
 if ($Mode -eq 'uninstall') {
-    if (-not $python) { Stop-Here '这台电脑上没有装窝伴。' 'Woban is not installed on this computer.' }
+    if (-not $python) { Stop-Here '这台电脑上没有装安伴。' 'Anban is not installed on this computer.' }
     Say '要把课件、登录和设置也一起删掉吗？删了找不回来。输入 y 删掉，直接按回车就留着。' 'Delete your course files, sign-ins and settings too? This cannot be undone. Type y to delete them, or press Enter to keep them.'
     $data = if ((Read-Host) -match '^\s*(y|yes|是)\s*$') { 'delete' } else { 'keep' }
-    Say '正在卸载窝伴' 'Removing Woban'
+    Say '正在卸载安伴' 'Removing Anban'
     $said = & $python -m woban uninstall --data $data
     $left = $LASTEXITCODE
     if ($said) { Write-Host ''; $said | Write-Host }
@@ -61,10 +61,10 @@ if ($Mode -eq 'uninstall') {
     Finish 0 ([bool]$said)
 }
 
-if (-not (Test-Path "$folder\pyproject.toml")) {
+if (-not (Test-Path -LiteralPath "$folder\pyproject.toml")) {
     Stop-Here '文件不全。请先把整个压缩包解压出来，再双击里面的 Install-Windows。' 'Some files are missing. Unzip the whole folder first, then double-click Install-Windows in it.'
 }
-Say '正在安装窝伴，第一次要几分钟。装好后桌宠会出现在桌面上。' 'Installing Woban. The first time takes a few minutes. Your pet appears on the desktop when it is done.'
+Say '正在安装安伴，第一次要几分钟。装好后桌宠会出现在桌面上。' 'Installing Anban. The first time takes a few minutes. Your pet appears on the desktop when it is done.'
 Write-Host ''
 
 if (-not $uv) {
@@ -81,8 +81,28 @@ if ($python) {                                  # 更新：先收起桌宠，加
     $extras = if ($extras) { "[$extras]" } else { '' }
 }
 Say '2/3 安装程序' '2/3 Installing the program'
-& $uv tool install --quiet --force --reinstall --python $version "$folder$extras"
-if ($LASTEXITCODE) {
+$package = $folder
+$build = $null
+try {
+    # uv 会把路径中的 # 当成网址片段。先构建到临时目录，安装时只传 wheel。
+    if ($folder.Contains('#')) {
+        $build = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("woban-" + [guid]::NewGuid()))
+        & $uv build --quiet --wheel --out-dir $build.FullName $folder
+        $wheels = @(Get-ChildItem -LiteralPath $build.FullName -Filter 'woban-*.whl' -File)
+        if ($LASTEXITCODE -or $wheels.Count -ne 1) {
+            Stop-Here '安装包构建失败。请重新解压后再试。' 'Could not build the package. Unzip the folder again and retry.'
+        }
+        $package = $wheels[0].FullName
+    }
+    & $uv tool install --quiet --force --reinstall --python $version "$package$extras"
+    $installCode = $LASTEXITCODE
+} finally {
+    if ($build) {
+        Get-ChildItem -LiteralPath $build.FullName -Force -File | Remove-Item -Force -ErrorAction SilentlyContinue
+        try { [IO.Directory]::Delete($build.FullName) } catch {}
+    }
+}
+if ($installCode) {
     if ($python -and (Test-Path $python)) {
         Stop-Here '没装上，程序可能正在用。退出 Claude 等连着它的软件，再双击一次。' 'Not installed. The program may be in use: quit Claude and other connected apps, then double-click this file again.'
     }
@@ -95,5 +115,5 @@ $python = Join-Path (& $uv tool dir) 'woban\Scripts\python.exe'
 if ($LASTEXITCODE) { Stop-Here '装好了，但桌宠没出来。把这个窗口截图发给帮你的人。' 'Installed, but the pet could not start. Send a picture of this window to whoever helps you.' }
 Write-Host ''
 Say '装好了。桌宠在屏幕右下角，跟着它打开的窗口走就行。' 'Done. Your pet is at the bottom right of your screen. Follow the window it opens.' 'Green'
-Say '以后双击桌面上的“窝伴”打开它。' 'From now on, double-click Woban on your desktop.' 'Green'
+Say '以后双击桌面上的“安伴”打开它。' 'From now on, double-click Anban on your desktop.' 'Green'
 Finish 0

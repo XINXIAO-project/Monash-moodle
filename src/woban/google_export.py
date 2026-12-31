@@ -211,7 +211,7 @@ GOOGLE_HOSTS = ("google.com", "googleusercontent.com")
 
 
 def _google_host(host: str | None) -> bool:
-    return bool(host) and any(host == h or host.endswith("." + h) for h in GOOGLE_HOSTS)
+    return host is not None and any(host == h or host.endswith("." + h) for h in GOOGLE_HOSTS)
 
 
 class _GoogleRedirect(urllib.request.HTTPRedirectHandler):
@@ -343,10 +343,12 @@ def sync_course(con, course: dict, *, ed_conn=None, refresh=False, client=None, 
             if dest.exists() and (old_path is None or dest != old_path):
                 import hashlib
                 dest = directory / (Path(name).stem + "-" + hashlib.sha256(url.encode()).hexdigest()[:8] + Path(name).suffix)
-            if raw is not None or (old_path and dest != old_path):
+            if raw is None and old_path is not None and dest != old_path:
+                raw = old_path.read_bytes()
+            if raw is not None:
                 tmp = dest.with_name(dest.name + ".part")
                 try:
-                    tmp.write_bytes(raw if raw is not None else old_path.read_bytes())
+                    tmp.write_bytes(raw)
                     os.replace(tmp, dest)
                 finally:
                     tmp.unlink(missing_ok=True)

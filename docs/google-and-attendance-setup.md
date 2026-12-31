@@ -24,7 +24,7 @@
 
 用你的**个人** Google 账号登录 <https://console.cloud.google.com>，不要用学校账号。学校账号所在的 Workspace 组织通常不允许学生建项目。
 
-1. **新建项目**，名字随意，例如 `My Woban`。
+1. **新建项目**，名字随意，例如 `My Anban`。
 2. **启用 Gmail API**：API 和服务 → 库 → 搜索 Gmail API → 启用。
 3. **Google Auth Platform → 品牌**：
    - 应用名称、用户支持邮箱、开发者联系邮箱：填你自己的。
@@ -55,7 +55,7 @@ monash gmail login
 ```
 
 - 浏览器里选**学校邮箱**，走 Monash 的 Okta 登录和 MFA。
-- 授权页上会显示“Google 尚未验证此应用”。这是因为窝伴还没有经过 Google 的审核。包里自带的应用叫“窝伴 Woban”，页面上写的是别的名字就不要继续。愿意继续就点“高级”，再点最下面的“转至 窝伴 Woban（不安全）”；不想用它，就按第一节建自己的。
+- 授权页上会显示“Google 尚未验证此应用”。这是因为安伴还没有经过 Google 的审核。包里自带的应用叫“窝伴 Woban”，是安伴以前的名字，以后会改成“安伴 Anban”；页面上写的是别的名字就不要继续。愿意继续就点“高级”，再点最下面的“转至 …（不安全）”；不想用它，就按第一节建自己的。
 - 用的是第一步自己建的应用的话，改成 `monash gmail login --client 你下载的JSON文件`。macOS 上可以先输入 `monash gmail login --client ` 和一个空格，再把文件从访达拖进终端。
 - 想让程序核对你选的是不是学校邮箱，可以在命令前面加 `WOBAN_GMAIL_ACCOUNT=你的学校邮箱 `（Windows PowerShell 里先运行 `$env:WOBAN_GMAIL_ACCOUNT="你的学校邮箱"`），选错账号会拒绝保存。
 - 如果看到 “Monash University has not granted access”，说明学校管理员拦截了第三方应用，这条路走不通。
@@ -96,7 +96,7 @@ monash attendance status
 - `codes` 找到的只是候选签到码，每个都标了来自哪条公告、帖子或邮件。课程页上只按周写了星期和时间、没写日期的，只给最新一周的，并写明是第几周（例如 `Week 5 · 6303`），要自己看是不是这一周的。码在图片里就认不出来，这时 `places` 里是可能写着签到码的链接，自己点开看。同一节课找到两个不同的码会标成冲突，一定要自己核对。
 - 默认是**马来西亚校区**门户 `https://attendance.monash.edu.my`，时区 `Asia/Kuala_Lumpur`。其他校区可以设置 `MONASH_ATTENDANCE_ORIGIN` 和 `MONASH_ATTENDANCE_TZ`，但页面是按马来西亚校区的样子读的，换校区前要先确认页面结构。
 - 门户的日期是用页面上的下拉框 `#daySel` 切换的（URL 里的日期会被忽略），大约只能选今天前后两周。
-- 登录状态能维持多久还没测准。程序会自己记：每次登录、每次读成功、第一次发现过期都记一笔，`monash attendance status` 里的 `session_lifetime` 会显示这次登录已经撑了多久，以及以前几次是在几小时到几小时之间失效的。报登录过期时重新运行 `monash attendance login`。
+- 一次登录管 8 小时，从登录那时算起（学校交给考勤网站的凭据上这样写，2026 年 12 月看到的）。桌宠开着的话，会趁学校还记得你（登录后的 6 小时）在后台换一份新的，这样能用到登录后 13 小时左右。程序也会自己记：每次登录、每次读成功、第一次发现过期都记一笔，`monash attendance status` 里的 `session_lifetime` 会显示这次登录已经撑了多久，以及以前几次是在几小时到几小时之间失效的。报登录过期时重新运行 `monash attendance login`。
 
 ### 考勤的后台读取和三个设置
 
@@ -116,7 +116,7 @@ monash attendance probe
 
 它会用两种方法各读一遍门户（不开浏览器的 Python 版，和原来浏览器里的读法），逐天对照班次数量、签到状态和有没有签到链接。输出里只有数量和“对不对得上”，没有课程、时间、链接或 cookie，可以直接发给维护者。如果你那边显示不一致，先 `monash config attendance_fast_read false` 改回浏览器，再把输出发给维护者。
 
-`attendance_keepalive_minutes` 建议先保持 `0` 用几天，看 `session_lifetime` 里登录自然能撑多久；如果撑不过一天，再设成 `30` 试试续期有没有用。
+`attendance_keepalive_minutes` 保持 `0` 就好：什么时候结束写在凭据里，中间一直去请求多半不会变长。
 
 ## 四、在 AI 软件里用
 

@@ -22,11 +22,14 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from pathlib import Path
+from typing import TypedDict
 
 from . import edlib
 from .edlib import DB_PATH as ED_DB
 from .moodlelib import FILES_DIR, MoodleClient, get_state, now_iso, set_state
+from .paths import load_settings
 from .syncer import clean, course_folder, plan_layout, safe_name, week_folder
 
 BIN_DIR = Path(sys.executable).parent      # 装在同一个环境里的 deno 在这里（Windows 是 Scripts）
@@ -51,33 +54,36 @@ def _ed_raw(thread_id: int) -> str | None:
 def extract_links(content: str) -> list[dict]:
     """从一段 Ed 内容里按出现顺序取出 Zoom / YouTube 链接，Zoom 配上它后面最近的 Passcode。"""
     text = html.unescape(content)
-    found = []
+    out: list[dict] = []
+    seen: set[str] = set()
     for m in re.finditer(r'href="([^"]+)"|(https://[^\s<>"]+)', text):
         url = (m.group(1) or m.group(2)).rstrip(".,;")
-        pos = m.end()
-        if ZOOM_RE.match(url):
-            url = ZOOM_RE.match(url).group(0)
+        if zoom := ZOOM_RE.match(url):
+            url = zoom.group(0)
+            key = url.split("?")[0]
+            if key in seen:
+                continue
+            pos = m.end()
             pw = PASS_RE.search(re.sub(r"<[^>]+>", " ", text[pos:pos + 400]))
-            found.append({"kind": "zoom", "url": url, "passcode": pw.group(1) if pw else None})
-        elif YT_RE.match(url):
-            found.append({"kind": "youtube", "url": url, "video_id": YT_RE.match(url).group(1)})
-    out, seen = [], set()
-    for f in found:
-        key = f.get("video_id") or f["url"].split("?")[0]
-        if key not in seen:
-            seen.add(key)
-            out.append(f)
+            out.append({"kind": "zoom", "url": url, "passcode": pw.group(1) if pw else None})
+        elif youtube := YT_RE.match(url):
+            key = youtube.group(1)
+            if key in seen:
+                continue
+            out.append({"kind": "youtube", "url": url, "video_id": key})
+        else:
+            continue
+        seen.add(key)
     return out
 
 
 def ed_recordings() -> list[dict]:
-    if not ED_DB.exists():
+    if not load_settings().get("use_ed", True) or not ED_DB.exists():
         return []
-    con = sqlite3.connect(f"file:{ED_DB.as_posix()}?mode=ro", uri=True)
-    rows = con.execute("SELECT t.id, c.code, t.number, t.title, t.body FROM threads t"
-                       " JOIN courses c ON c.id = t.course_id"
-                       " WHERE c.tracked = 1 AND t.title LIKE '%Recording%' ORDER BY t.created_at").fetchall()
-    con.close()
+    with closing(sqlite3.connect(ED_DB.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        rows = con.execute("SELECT t.id, c.code, t.number, t.title, t.body FROM threads t"
+                           " JOIN courses c ON c.id = t.course_id"
+                           " WHERE c.tracked = 1 AND t.title LIKE '%Recording%' ORDER BY t.created_at").fetchall()
     out = []
     for tid, ed_code, number, title, body in rows:
         m = re.search(r"[A-Z]{3}\d{4}", ed_code or "")
@@ -223,7 +229,7 @@ def write_transcript(path: Path, title: str, meta: list[str], lines: list[tuple[
 def week_folders(client: MoodleClient, course: dict) -> dict[int, str]:
     """周次 → 这门课在 Moodle 上的周目录名（和 sync 用的一致）。"""
     layout = plan_layout(client.course_state(course["id"]))
-    out = {}
+    out: dict[int, str] = {}
     for folder in set(layout.folders.values()):
         m = re.match(r"Week (\d+)", folder)
         if m and "/" not in folder:
@@ -240,10 +246,17 @@ def register(con, course_id: int, source: str, rel: str, section: str, title: st
     con.commit()
 
 
-def sync_recordings(client: MoodleClient, con, log=print) -> dict:
+class RecordingStats(TypedDict):
+    zoom: int
+    youtube: int
+    skipped: int
+    errors: list[str]
+
+
+def sync_recordings(client: MoodleClient, con, log=print) -> RecordingStats:
     from .features import find_course
     courses = client.courses()
-    stats = {"zoom": 0, "youtube": 0, "skipped": 0, "errors": []}
+    stats: RecordingStats = {"zoom": 0, "youtube": 0, "skipped": 0, "errors": []}
     folders_cache: dict[int, dict[int, str]] = {}
     for rec in ed_recordings():
         try:

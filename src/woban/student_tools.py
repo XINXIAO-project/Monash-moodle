@@ -23,6 +23,7 @@ import traceback
 from . import gmail, gmail_tools, service_jobs
 from . import student_services as S
 from .gmail import GmailAuthError
+from .mcp_catalog import Tool, ToolHandler
 
 OWNER = "local"   # 本机只有一个用户，确认凭据记在这个名下
 GMAIL_READ = ("gmail_read_attachment",)   # 说明和远程的一样，所以不放在 gmail_tools
@@ -42,7 +43,7 @@ NAMES = frozenset(gmail_tools.TOOLS) | frozenset(GMAIL_READ + ATTENDANCE_READ + 
 
 
 def scopes(settings: dict) -> set[str]:
-    out = set()
+    out: set[str] = set()
     if settings.get("materials_only"):
         return out
     if settings.get("gmail_enabled"):
@@ -67,7 +68,7 @@ def _require_manage(name: str) -> None:
                               "monash gmail login（不加 --read-only），再重启 AI 软件。")
 
 
-def _runner(name: str, granted: set[str]):
+def _runner(name: str, granted: set[str]) -> ToolHandler:
     def run(arguments):
         try:
             _require_manage(name)
@@ -90,10 +91,10 @@ def _runner(name: str, granted: set[str]):
     return run
 
 
-def tools(settings: dict) -> dict:
+def tools(settings: dict) -> dict[str, Tool]:
     """按设置挑出要注册的工具，格式和 mcp_server.TOOLS 一样。"""
     granted = scopes(settings)
-    out = dict(gmail_tools.TOOLS) if "gmail.read" in granted else {}
+    out: dict[str, Tool] = dict(gmail_tools.TOOLS) if "gmail.read" in granted else {}
     names = list(GMAIL_READ) if "gmail.read" in granted else []
     if "attendance.read" in granted:
         names += ATTENDANCE_READ

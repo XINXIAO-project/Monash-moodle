@@ -5,13 +5,15 @@
 """
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, contextmanager
-
 import json
 import os
 import re
 import time
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from datetime import datetime, timezone
+from functools import partial
+from pathlib import Path
+from typing import TypedDict
 
 from . import content_index, edlib, edsync, lessons
 from .edlib import EdAuthError
@@ -83,7 +85,19 @@ def tracked_courses(con, courses: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- 同步
 
-def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False, refresh_google: bool = False, retry_failures: list | None = None, quick: bool = False) -> dict:
+class MoodleStats(TypedDict):
+    courses: list[str | None]
+    downloaded: int
+    bytes: int
+    removed: int
+    errors: int
+    failures: list[dict[str, int]]
+    too_large: int
+    skipped_types: int
+    new_skips: list[dict]
+
+
+def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False, refresh_google: bool = False, retry_failures: list | None = None, quick: bool = False) -> MoodleStats:
     """quick：自动同步用，多数时候只看有变化的活动（见 syncer.CourseSync._changed）。"""
     client, con = MoodleClient(), db_connect()
     try:
@@ -91,29 +105,33 @@ def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False
         targets = only or tracked_courses(con, courses)
         if not dry_run and not keep_pages():
             set_pages_aside(con)
-        total = {"courses": [], "downloaded": 0, "bytes": 0, "removed": 0, "errors": 0, "failures": [],
-                 "too_large": 0, "skipped_types": 0, "new_skips": []}
+        total: MoodleStats = {
+            "courses": [], "downloaded": 0, "bytes": 0, "removed": 0, "errors": 0, "failures": [],
+            "too_large": 0, "skipped_types": 0, "new_skips": [],
+        }
         for course in targets:
             cmids = None if retry_failures is None else {f["cmid"] for f in retry_failures if f["course_id"] == course["id"]}
             if cmids == set():
                 continue
-            log(f"Moodle {course_code(course) or course_folder(course)}")
+            code = course_code(course)
+            log(f"Moodle {code or course_folder(course)}")
             sync = CourseSync(client, con, course, dry_run=dry_run, log=log, only_cmids=cmids, quick=quick)
             stats = sync.run()
             whole = sync.only_cmids is None
             if not dry_run and retry_failures is None:
                 if whole or stats.links:
                     from . import google_export
-                    econ = edlib.db_connect()
+                    econ = edlib.db_connect() if load_settings().get("use_ed", True) else None
                     try:
                         google_export.sync_course(con, course, ed_conn=econ, refresh=refresh_google, log=log)
                     finally:
-                        econ.close()
+                        if econ is not None:
+                            econ.close()
                 write_links_md(con, course["id"], course_folder(course))
             if not dry_run:
                 from . import changes
-                changes.files(con, course["id"], course_code(course), FILES_DIR)
-            total["courses"].append(course_code(course))
+                changes.files(con, course["id"], code, FILES_DIR)
+            total["courses"].append(code)
             total["downloaded"] += stats.downloaded
             total["bytes"] += stats.bytes
             total["removed"] += stats.removed
@@ -130,16 +148,17 @@ def sync_moodle(log=print, only: list[dict] | None = None, dry_run: bool = False
         con.close()
 
 
-def sync_ed(log=print, course_code: str | None = None, lessons_only: bool = False, retry_failures: list | None = None) -> dict:
+def sync_ed(log=print, course_code: str | None = None, lessons_only: bool = False, retry_failures: list | None = None) -> edsync.SyncResult:
     """lessons_only：只同步 Lessons 课件，不抓论坛帖子（导出课程资料时用）。"""
     client = edlib.EdClient()
     ids = None
     materials = lessons_only or load_settings().get("materials_only", False)
-    listing = client.courses() if materials or course_code else None
+    listing = client.courses() if materials or course_code else []
+    out: edsync.SyncResult = {"new_threads": 0, "new_replies": 0, "failed": 0, "failures": []}
     if course_code:
         ids = [c["id"] for c in listing if course_code.upper() in re.split(r"[/\s]+", (c.get("code") or "").upper())]
         if not ids:
-            return {"new_threads": 0, "new_replies": 0}
+            return out
     if materials:
         conn = edlib.db_connect()
         try:
@@ -147,11 +166,9 @@ def sync_ed(log=print, course_code: str | None = None, lessons_only: bool = Fals
             edsync.auto_track(conn, listing)
         finally:
             conn.close()
-        out = {"new_threads": 0, "new_replies": 0}
     else:
         out = edsync.sync(course_ids=ids, log=log, client=client,
                           only_threads=None if retry_failures is None else {f["thread_id"] for f in retry_failures if "thread_id" in f})
-    out.setdefault("failures", [])
     conn = edlib.db_connect()
     try:
         targets = ids if ids is not None else [r[0] for r in conn.execute("SELECT id FROM courses WHERE tracked=1")]
@@ -170,14 +187,20 @@ def have_ed_token() -> bool:
     return bool(os.environ.get("ED_TOKEN")) or edlib.TOKEN_FILE.exists()
 
 
-def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False, quick: bool = False) -> dict:
-    """能同步的都同步一遍。另一个进程正在同步就直接返回。quick 见 sync_moodle。"""
+def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False, quick: bool = False,
+             *, log_file: Path | None = None) -> dict:
+    """能同步的都同步一遍。拿不到锁就返回 busy，不改上次状态或正在写的进度。quick 见 sync_moodle。"""
     if not _lock():
         log("另一个同步正在进行，这次跳过")
-        return read_status()
-    try:
+        return {"sync_state": "busy"}
+    with ExitStack() as stack:
+        stack.callback(_unlock)
+        if log_file is not None:
+            stream = stack.enter_context(log_file.open("w", encoding="utf-8", buffering=1))
+            log = partial(print, file=stream)
         previous = read_status()
-        status = {"errors": {}, "sync_started_at": now_iso()}
+        errors: dict[str, str] = {}
+        status: dict[str, object] = {"errors": errors, "sync_started_at": now_iso()}
         def needed(name):
             old = previous.get(name) or {}
             return not retry_failed or name in previous.get("errors", {}) or bool(old.get("failed") or old.get("errors"))
@@ -185,36 +208,38 @@ def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False
             old = previous.get(name) or {}
             return {"retry_failures": old["failures"]} if retry_failed and old.get("failures") else {}
 
-        if not needed("ed"):
+        use_ed = load_settings().get("use_ed", True)
+        if not use_ed:
+            status["ed"] = {}  # update_status 会合并旧状态，不能留下已停用的失败项
+        elif not needed("ed"):
             status["ed"] = previous.get("ed", {})
         elif have_ed_token():
             try:
                 status["ed"] = {**sync_ed(log, **retry_args("ed")), "at": now_iso()}
             except EdAuthError as e:
-                status["errors"]["ed"] = str(e)
+                errors["ed"] = str(e)
             except Exception as e:  # noqa: BLE001  网络问题之类，下次再试
-                status["errors"]["ed"] = f"{type(e).__name__}: {e}"
-        elif load_settings().get("use_ed", True):
-            status["errors"]["ed"] = "还没设置 Ed 令牌（monash login ed；不用 Ed 就 monash config use_ed false）"
+                errors["ed"] = f"{type(e).__name__}: {e}"
+        else:
+            errors["ed"] = "还没设置 Ed 令牌（monash login ed；不用 Ed 就 monash config use_ed false）"
         try:
             status["moodle"] = ({**sync_moodle(log, refresh_google=refresh_google, quick=quick, **retry_args("moodle")), "at": now_iso()}
                                 if needed("moodle") else previous.get("moodle", {}))
         except MoodleAuthError as e:
-            status["errors"]["moodle"] = str(e)
+            errors["moodle"] = str(e)
         except Exception as e:  # noqa: BLE001
-            status["errors"]["moodle"] = f"{type(e).__name__}: {e}"
+            errors["moodle"] = f"{type(e).__name__}: {e}"
         if keep_pages() and load_settings().get("web_notes", True) and needed("web_notes"):
             try:
                 from . import webnotes
-                con = db_connect()
-                status["web_notes"] = webnotes.sync(con, log)
-                con.close()
+                with closing(db_connect()) as con:
+                    status["web_notes"] = webnotes.sync(con, log)
             except Exception as e:  # noqa: BLE001  讲义站抓不到不影响别的
-                status["errors"]["web_notes"] = f"{type(e).__name__}: {e}"
+                errors["web_notes"] = f"{type(e).__name__}: {e}"
         try:
             con = db_connect()
             try:
-                material_retry = needed("moodle") or (needed("ed") and (
+                material_retry = needed("moodle") or (use_ed and needed("ed") and (
                     "ed" in previous.get("errors", {}) or any(
                         "lesson_id" in f for f in previous.get("ed", {}).get("failures", []))))
                 log("更新全文索引")
@@ -228,17 +253,15 @@ def sync_all(log=print, refresh_google: bool = False, retry_failed: bool = False
             finally:
                 con.close()
         except Exception as e:  # noqa: BLE001
-            status["errors"]["index"] = f"{type(e).__name__}: {e}"
+            errors["index"] = f"{type(e).__name__}: {e}"
         status["last_sync"] = now_iso()  # 兼容旧客户端：这是尝试时间
-        partial = bool(status["errors"]) or any(        # 扫描件里读不出文字，不算同步没成：文件已经下好了，再试也一样
+        incomplete = bool(errors) or any(     # 扫描件里读不出文字，不算同步没成：文件已经下好了，再试也一样
             isinstance(v, dict) and (v.get("failed") or v.get("errors"))
             for k, v in status.items() if k not in ("errors", "index"))
-        status["sync_state"] = "partial" if partial else "complete"
-        if not partial:
+        status["sync_state"] = "partial" if incomplete else "complete"
+        if not incomplete:
             status["last_complete_sync"] = status["last_sync"]
         return update_status(status)
-    finally:
-        _unlock()
 
 
 def surely_alive() -> bool:

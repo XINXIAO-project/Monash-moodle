@@ -10,9 +10,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from . import edlib
+from .local_state import atomic_write, file_lock
+from .timestamps import parse_iso
 
 
 class NotFound(LookupError):
@@ -34,7 +37,7 @@ def parse_since(value: str | None) -> str | None:
                  "d": timedelta(days=n), "w": timedelta(weeks=n)}[unit]
         return (datetime.now(timezone.utc) - delta).isoformat(timespec="seconds")
     try:
-        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        dt = parse_iso(value.strip())
     except ValueError:
         raise ValueError(f"看不懂的时间 “{value}”：用 7d / 12h / 2w 或 2026-09-01 这种格式") from None
     if dt.tzinfo is None:
@@ -44,7 +47,8 @@ def parse_since(value: str | None) -> str | None:
 
 def _short_code(code: str | None) -> str:
     """'FIT2109 S2 2026 Malaysia ' -> 'FIT2109'，'FIT3162/FIT3164 MUM…' -> 'FIT3162/FIT3164'。"""
-    return (code or "").split()[0] if code else ""
+    words = (code or "").split()
+    return words[0] if words else ""
 
 
 def courses(conn: sqlite3.Connection) -> list[dict]:
@@ -153,8 +157,8 @@ STATE_FILTERS = {
 
 def _thread_row(r) -> dict:
     d = dict(r)
+    d.pop("first_seen", None)    # 翻页用的本地时间，不是发帖时间
     d["course"] = _short_code(d.pop("course_code"))
-    d["ref"] = f"{d['course']}#{d['number']}"
     for k in ("is_pinned", "is_private", "is_answered", "is_staff_answered",
               "is_starred", "is_watched", "is_seen", "is_mine"):
         d[k] = bool(d[k])
@@ -162,22 +166,29 @@ def _thread_row(r) -> dict:
     return d
 
 
-def _thread_rows(conn, rows) -> list[dict]:
-    """列表用：同课号的另一门课里也有这个编号时，FIT2109#42 分不清是哪篇，ref 改用课程 id（50026#42）。"""
-    out = [_thread_row(r) for r in rows]
-    same_code: dict = {}
-    for c in conn.execute("SELECT id, code FROM courses WHERE tracked=1"):
-        same_code.setdefault(_short_code(c["code"]), []).append(c["id"])
-    for d in out:
-        others = [cid for cid in same_code.get(d["course"], []) if cid != d["course_id"]]
+def thread_refs(conn, rows) -> dict[int, str]:
+    """帖子列表和待办共用。课号加帖号有歧义时改用课程 id（50026#42）。"""
+    codes = {c["id"]: _words(_short_code(c["code"])) for c in conn.execute("SELECT id, code FROM courses WHERE tracked=1")}
+    refs = {}
+    for d in rows:
+        code = _short_code(d["course_code"])
+        want = _words(code)
+        others = [cid for cid, words in codes.items() if cid != d["course_id"] and want <= words]
         if others and conn.execute(f"SELECT 1 FROM threads WHERE number=? AND course_id IN ({','.join('?' * len(others))})",
                                    (d["number"], *others)).fetchone():
-            d["ref"] = f"{d['course_id']}#{d['number']}"
-    return out
+            code = str(d["course_id"])
+        refs[d["id"]] = f"{code or d['course_id']}#{d['number']}" if d["number"] is not None else str(d["id"])
+    return refs
+
+
+def _thread_rows(conn, rows) -> list[dict]:
+    refs = thread_refs(conn, rows)
+    return [{**_thread_row(r), "ref": refs[r["id"]]} for r in rows]
 
 
 def _filters(conn, course=None, since=None, category=None, type_=None, unanswered=False, state=()):
-    where, params = [STATE_FILTERS[k] for k in state], []
+    where = [STATE_FILTERS[k] for k in state]
+    params: list[int | str | None] = []
     if course:
         cond, ids = in_courses(conn, "t.course_id", course)
         where.append(cond)
@@ -255,7 +266,7 @@ def get_thread(conn, ref) -> dict:
         "SELECT reply_id, kind, name, url FROM attachments WHERE thread_id=? ORDER BY reply_id, rowid", (tid,))]
     thread["attachments"] = [{k: a[k] for k in ("kind", "name", "url")} for a in atts if a["reply_id"] == 0]
     thread["replies"] = []
-    for x in conn.execute("SELECT * FROM replies WHERE thread_id=? ORDER BY created_at, id", (tid,)):
+    for x in conn.execute("SELECT * FROM replies WHERE thread_id=? ORDER BY julianday(created_at), id", (tid,)):
         thread["replies"].append({
             "id": x["id"], "parent_id": x["parent_id"], "kind": x["kind"], "depth": x["depth"],
             "author": x["author"], "is_staff": bool(x["is_staff"]), "is_endorsed": bool(x["is_endorsed"]),
@@ -274,15 +285,16 @@ def _nest_order(replies: list[dict]) -> list[dict]:
     ids = {r["id"] for r in replies}
     out: list[dict] = []
 
-    def walk(pid):
-        for r in children.get(pid, []):
-            out.append(r)
-            walk(r["id"])
-
-    walk(None)
-    for r in replies:                       # 父回复被删了的孤儿，放到最后
-        if r["parent_id"] is not None and r["parent_id"] not in ids and r not in out:
-            out.append(r)
+    # 父回复已删除的整支放在最后。再兜底处理坏数据里的环，每条只列一次。
+    roots = [*children.get(None, []), *(r for r in replies if r["parent_id"] is not None and r["parent_id"] not in ids)]
+    for root in roots + replies:
+        stack = [root]
+        while stack:
+            r = stack.pop()
+            if r["id"] in ids:
+                ids.remove(r["id"])
+                out.append(r)
+                stack.extend(reversed(children.get(r["id"], [])))
     return out
 
 
@@ -292,22 +304,18 @@ def following(conn, course=None, limit=30) -> list[dict]:
     我发的、关注的、收藏的排前面；每帖带上最后那几条新回复。
     new_reply_count 是 Ed 对“我看过的帖子”算的，没点开过的帖子不在这里（用 unseen）。
     """
-    rows = list_threads(conn, course, limit=500, state=("unread_replies",))
-    rows.sort(key=lambda t: (not (t["is_mine"] or t["is_watched"] or t["is_starred"]),
-                             -_jd(t["updated_at"])))
-    for t in rows[:limit]:
+    # 老帖也可能刚有回复。先在全部未读里排好优先级，再取需要的条数。
+    where, params = _filters(conn, course, state=("unread_replies",))
+    rows = _thread_rows(conn, conn.execute(
+        f"SELECT {_LIST_COLS} {_LIST_FROM} WHERE {' AND '.join(where)} "
+        "ORDER BY CASE WHEN u.is_mine OR u.is_watched OR u.is_starred THEN 0 ELSE 1 END, "
+        "julianday(t.updated_at) DESC, t.id DESC LIMIT ?", (*params, max(0, limit))).fetchall())
+    for t in rows:
         reps = conn.execute("SELECT author, is_staff, kind, created_at, text FROM replies WHERE thread_id=? "
-                            "ORDER BY julianday(created_at) DESC LIMIT ?", (t["id"], t["new_reply_count"])).fetchall()
+                            "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?", (t["id"], t["new_reply_count"])).fetchall()
         t["new_replies"] = [{"author": x["author"], "is_staff": bool(x["is_staff"]), "kind": x["kind"],
                              "created_at": x["created_at"], "text": x["text"]} for x in reversed(reps)]
-    return rows[:limit]
-
-
-def _jd(iso: str | None) -> float:
-    try:
-        return datetime.fromisoformat(iso).timestamp() if iso else 0.0
-    except ValueError:
-        return 0.0
+    return rows
 
 
 def thread_markdown(t: dict) -> str:
@@ -340,61 +348,115 @@ def _cursor_file():
     return edlib.DATA_DIR / "cursors.json"
 
 
+def _cursors() -> dict:
+    try:
+        data = json.loads(_cursor_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def read_cursor(name: str) -> str | None:
-    try:
-        return json.loads(_cursor_file().read_text(encoding="utf-8")).get(name)
-    except (OSError, ValueError):
-        return None
+    value = _cursors().get(name)
+    return value if isinstance(value, str) else None
 
 
-def write_cursor(name: str, value: str) -> None:
-    path = _cursor_file()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    data[name] = value
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+def _activity_page(conn, cond, params, start, seen, limit):
+    """新帖和有新回复的旧帖各取一页。看过的新帖里后来又来的回复也要列出。"""
+    inclusive = start in seen.values()
+    op = ">=" if inclusive else ">"
+    fresh = conn.execute(
+        f"SELECT {_LIST_COLS}, t.first_seen {_LIST_FROM} WHERE {cond} AND t.first_seen {op} ? "
+        "ORDER BY julianday(t.created_at) DESC, t.id DESC", (*params, start))
+    rows: list[sqlite3.Row] = []
+    more = False
+    for row in fresh:
+        key = f"t{row['id']}"
+        if key in seen:
+            continue
+        if len(rows) == limit:
+            more = True
+            break
+        rows.append(row)
+        seen[key] = row["first_seen"]
+        # 新帖已经涵盖了它现有的回复。下一页不能再把它当成刚有回复的旧帖。
+        for r in conn.execute(f"SELECT id, first_seen FROM replies WHERE thread_id=? AND first_seen {op} ?", (row["id"], start)):
+            seen[f"r{r['id']}"] = r["first_seen"]
+    new_threads = _thread_rows(conn, rows)
+    just_shown = {t["id"] for t in new_threads}
+
+    updated = conn.execute(
+        f"SELECT {_LIST_COLS}, t.first_seen {_LIST_FROM} WHERE {cond} AND t.id IN "
+        f"(SELECT thread_id FROM replies WHERE first_seen {op} ?) ORDER BY julianday(t.updated_at) DESC, t.id DESC",
+        (*params, start))
+    replies = {}
+    rows = []
+    for row in updated:
+        tid, at = row["id"], row["first_seen"]
+        if tid in just_shown:
+            continue
+        if at and (at > start or inclusive and at == start) and f"t{tid}" not in seen:
+            continue  # 本身是还没列出来的新帖，留给下一页
+        unread = [r for r in conn.execute(
+            f"SELECT id, author, is_staff, kind, created_at, text, first_seen FROM replies WHERE thread_id=? AND first_seen {op} ? "
+            "ORDER BY julianday(created_at), id", (tid, start)) if f"r{r['id']}" not in seen]
+        if not unread:
+            continue
+        if len(rows) == limit:
+            more = True
+            break
+        rows.append(row)
+        replies[tid] = [{"author": r["author"], "is_staff": bool(r["is_staff"]), "kind": r["kind"],
+                         "created_at": r["created_at"], "text": r["text"]} for r in unread]
+        seen.update({f"r{r['id']}": r["first_seen"] for r in unread})
+    replied = _thread_rows(conn, rows)
+    for thread in replied:
+        thread["new_replies"] = replies[thread["id"]]
+    return new_threads, replied, more
 
 
 def new_activity(conn, since=None, course=None, cursor: str | None = "cli",
                  advance: bool = True, limit: int = 50) -> dict:
     """上次看过之后的新帖和老帖的新回复（按我们抓到的时间 first_seen 算）。
 
-    since 不给就用游标（第一次默认 3 天）；advance=True 时把游标推到现在。
+    第一次默认 3 天。各课程范围单独记进度，指定 since 或只预览都不推进。
     """
-    now = edlib.now_iso()
-    start = parse_since(since) if since else (read_cursor(cursor) if cursor else None)
-    start = start or parse_since("3d")
+    if limit < 1:
+        raise ValueError("limit 至少为 1")
     cond, params = in_courses(conn, "t.course_id", course) if course else ("c.tracked = 1", [])
-
-    new_threads = _thread_rows(conn, conn.execute(
-        f"SELECT {_LIST_COLS} {_LIST_FROM} WHERE {cond} AND t.first_seen > ? "
-        "ORDER BY julianday(t.created_at) DESC LIMIT ?", (*params, start, int(limit))).fetchall())
-    fresh_ids = {t["id"] for t in new_threads}
-
-    replied = []
-    for d in _thread_rows(conn, conn.execute(
-            f"SELECT {_LIST_COLS} {_LIST_FROM} WHERE {cond} AND t.id IN "
-            "(SELECT thread_id FROM replies WHERE first_seen > ?) ORDER BY julianday(t.updated_at) DESC LIMIT ?",
-            (*params, start, int(limit))).fetchall()):
-        if d["id"] in fresh_ids:
-            continue
-        d["new_replies"] = [
-            {"author": x["author"], "is_staff": bool(x["is_staff"]), "kind": x["kind"],
-             "created_at": x["created_at"], "text": x["text"]}
-            for x in conn.execute("SELECT * FROM replies WHERE thread_id=? AND first_seen > ? "
-                                  "ORDER BY created_at", (d["id"], start))]
-        replied.append(d)
-
-    last_run = conn.execute("SELECT finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-    if advance and cursor and not since:
-        write_cursor(cursor, now)
+    if course and cursor:
+        cursor += ":" + ",".join(map(str, sorted(params)))
+    save = bool(advance and cursor and not since)
+    path = _cursor_file()
+    with file_lock(path.with_suffix(".lock")) if save else nullcontext():
+        now = edlib.now_iso()
+        data = _cursors() if cursor and not since else {}
+        previous = data.get(cursor)
+        start = parse_since(since) or (previous if isinstance(previous, str) else None) or parse_since("3d")
+        page = f"{cursor}:page"
+        saved = data.get(page)
+        saved = saved if isinstance(saved, dict) else {}
+        floor = saved.get("from") if isinstance(saved.get("from"), str) else start
+        ids = saved.get("seen")
+        seen = {k: at for k, at in ids.items() if isinstance(at, str)} if isinstance(ids, dict) else {}
+        # 同一份数据库快照。若查询到一半同步提交，新帖和回复都留给下次。
+        conn.execute("SAVEPOINT ed_activity")
+        try:
+            new_threads, replied, more = _activity_page(conn, cond, params, floor, seen, limit)
+            last_run = conn.execute("SELECT finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        finally:
+            conn.execute("RELEASE ed_activity")
+        if save:
+            # 同步是分批提交的。first_seen 早于当前时间的记录也可能还没提交，
+            # 因此只推进到已看到的最新一秒，并保留这一秒看过的编号。
+            data[cursor] = start if more else now
+            if not more and seen:
+                floor = max(seen.values())
+                seen = {k: at for k, at in seen.items() if at == floor}
+            data[page] = {"from": floor, "seen": seen}
+            atomic_write(path, json.dumps(data, indent=2) + "\n")
     return {"since": start, "until": now, "last_sync": last_run["finished_at"] if last_run else None,
-            "new_threads": new_threads, "threads_with_new_replies": replied}
+            "new_threads": new_threads, "threads_with_new_replies": replied, "has_more": more}
 
 
 # --------------------------------------------------------------------------

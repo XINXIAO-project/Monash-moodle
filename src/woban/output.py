@@ -7,6 +7,8 @@ import sys
 import unicodedata
 from datetime import datetime, timezone
 
+from .timestamps import parse_iso
+
 
 def want_json(args) -> bool:
     if getattr(args, "json", False):
@@ -61,13 +63,13 @@ def local_time(iso: str | None, fmt: str = "%m-%d %a %H:%M") -> str:
         return "—"
     from .paths import load_settings, page_timezone
     tz = page_timezone() if load_settings().get("timezone") else None
-    return datetime.fromisoformat(iso).astimezone(tz).strftime(fmt)
+    return parse_iso(iso).astimezone(tz).strftime(fmt)
 
 
 def relative(iso: str | None) -> str:
     if not iso:
         return ""
-    delta = datetime.fromisoformat(iso) - datetime.now(timezone.utc)
+    delta = parse_iso(iso).astimezone(timezone.utc) - datetime.now(timezone.utc)
     secs = delta.total_seconds()
     if secs < 0:
         return "已过期"

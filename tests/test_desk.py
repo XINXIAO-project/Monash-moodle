@@ -524,6 +524,26 @@ def test_connecting_ed(window, monkeypatch):
     assert "made-up" not in b.get("/ed-token")[2]
 
 
+def test_turning_off_ed_hides_the_current_list_and_late_replies(window):
+    d, b = window
+    original = {**DATA, "ed_unread_replies": [{"ref": "FIT2102#4"}], "ed_lessons": [{"title": "Lesson"}],
+                "announcements": [{"source": "ed"}, {"source": "moodle"}],
+                "new_files": [{"path": "ed:lesson.pdf"}, {"path": "slides.pdf"}],
+                "changes": [{"kind": "staff_reply_added"}, {"kind": "deadline_changed"}]}
+    d.update(original)
+    d.answer = (d.turn, {"announcements": [{"source": "ed"}]})
+    b.post("/do/no-ed", csrf=d.csrf)
+    d.settle()
+    for late in (False, True):
+        if late:
+            d.update(original)  # 关掉之前开始的后台请求，现在才回来
+        assert d.data is not original and d.data["due"] == original["due"]
+        assert not d.data["ed_unread_replies"] and not d.data["ed_lessons"]
+        assert d.data["announcements"] == [{"source": "moodle"}]
+        assert d.data["new_files"] == [{"path": "slides.pdf"}]
+        assert d.data["changes"] == [{"kind": "deadline_changed"}]
+
+
 def test_materials_only_mode_has_no_desk(window, monkeypatch):
     d, b = window
     monkeypatch.setattr(desk, "load_settings", lambda: {"materials_only": True})
@@ -535,7 +555,7 @@ def test_a_page_that_breaks_says_so_in_plain_words(window, monkeypatch):
     d, b = window
     monkeypatch.setattr(d, "run", lambda: 1 / 0)
     status, _, text = b.get("/sync")
-    assert status == 500 and "division by" not in text and "Traceback" not in text and "Woban" in text
+    assert status == 500 and "division by" not in text and "Traceback" not in text and "Anban" in text
 
 
 def test_first_run_shows_only_the_guide(home, monkeypatch):
@@ -565,9 +585,20 @@ def test_links_open_in_the_usual_browser_when_woban_is_not_signed_in_there(windo
     assert b.post("/do/out", csrf="wrong", url="https://example.edu")[0] == 403 and len(opened) == 1
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="只有 Windows 上要自己找开着的窗口")
+def test_windows_opened_under_the_earlier_name_are_found_too(monkeypatch):
+    open_now = {1: ("Chrome_WidgetWin_1", "设置 · 安伴"), 2: ("Chrome_WidgetWin_1", "Settings · Anban"), 3: ("Chrome_WidgetWin_1", "设置 · 窝伴"),
+                4: ("Chrome_WidgetWin_1", "Settings · Woban"), 5: ("Chrome_WidgetWin_1", "设置 · 安伴 - Google Chrome"), 6: ("Notepad", "记事本 · 安伴")}
+    monkeypatch.setattr(desk, "_user32", lambda: types.SimpleNamespace(
+        IsWindowVisible=lambda hwnd: True, EnumWindows=lambda look, _: [look(hwnd, 0) for hwnd in open_now],
+        GetClassNameW=lambda hwnd, text, size: setattr(text, "value", open_now[hwnd.value][0]),
+        GetWindowTextW=lambda hwnd, text, size: setattr(text, "value", open_now[hwnd.value][1])))
+    assert desk.app_windows() == [1, 2, 3, 4]
+
+
 @pytest.fixture
 def school(window, monkeypatch):
-    """登录过 Moodle 的窝伴。went 里是哪个网址去了哪边。"""
+    """登录过 Moodle 的安伴。went 里是哪个网址去了哪边。"""
     import webbrowser
     d, b = window
     went = []

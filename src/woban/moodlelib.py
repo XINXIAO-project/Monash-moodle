@@ -16,8 +16,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -141,7 +143,7 @@ _opener = urllib.request.build_opener(_NoRedirect)
 class Response:
     status: int
     url: str
-    headers: object
+    headers: Message | Mapping[str, str]
     body: bytes = b""
     location: str | None = None
 
@@ -163,19 +165,22 @@ class MoodleClient:
                  stream_to: Path | None = None, retryable: bool = False, check=None,
                  max_bytes: int | None = None) -> Response:
         # GET 和明确只读的 AJAX 才重试；表单 POST 不自动重放。
-        for attempt in range(3):
+        attempt = 0
+        while True:
             try:
                 response = self._request_once(url, data=data, headers=headers, stream_to=stream_to,
                                               check=check, max_bytes=max_bytes)
             except (OSError, TimeoutError):
                 if not (data is None or retryable) or attempt == 2:
                     raise
-                time.sleep(2 ** attempt)
-                continue
-            if response.status not in BUSY or not (data is None or retryable) or attempt == 2:
-                return response
-            from .edlib import retry_delay
-            time.sleep(min(30, retry_delay(response.headers.get("Retry-After"), attempt)))
+                delay = 2 ** attempt
+            else:
+                if response.status not in BUSY or not (data is None or retryable) or attempt == 2:
+                    return response
+                from .edlib import retry_delay
+                delay = min(30, retry_delay(response.headers.get("Retry-After"), attempt))
+            time.sleep(delay)
+            attempt += 1
 
     def _request_once(self, url: str, *, data: bytes | None = None, headers: dict | None = None,
                  stream_to: Path | None = None, check=None, max_bytes: int | None = None) -> Response:
@@ -250,10 +255,10 @@ class MoodleClient:
         url = self.abs(url)
         for _ in range(max_hops):
             r = self._request(url)
-            if not _is_redirect(r):
+            target = _redirect_target(r)
+            if target is None:
                 return r
-            _check_login_url(r.location)
-            url = r.location
+            url = target
         raise MoodleError(f"跳转太多：{url}")
 
     def post(self, url: str, fields: list[tuple[str, str]] | None = None, *, body: bytes | None = None,
@@ -269,10 +274,10 @@ class MoodleClient:
             content_type = "application/x-www-form-urlencoded"
         r = self._request(url, data=body, headers={"Content-Type": content_type or "application/octet-stream"})
         for _ in range(max_hops):
-            if not _is_redirect(r):
+            target = _redirect_target(r)
+            if target is None:
                 return r
-            _check_login_url(r.location)
-            r = self._request(r.location)
+            r = self._request(target)
         raise MoodleError(f"跳转太多：{url}")
 
     def html(self, url: str) -> str:
@@ -302,8 +307,7 @@ class MoodleClient:
         body = json.dumps([{"index": 0, "methodname": method, "args": args or {}}]).encode()
         r = self._request(url, data=body, headers={"Content-Type": "application/json"},
                           retryable=method in READ_AJAX)
-        if _is_redirect(r):
-            _check_login_url(r.location)
+        _redirect_target(r)  # AJAX 不跟跳转，但仍要识别登录页
         if r.status == 401:
             raise MoodleAuthError(f"{method}: HTTP {r.status}")
         if r.status != 200:
@@ -354,12 +358,12 @@ class MoodleClient:
         url = self.abs(url)
         for _ in range(max_hops):
             r = self._request(url)
-            if not _is_redirect(r):
+            target = _redirect_target(r)
+            if target is None:
                 return url, None, r
-            _check_login_url(r.location)
-            if urllib.parse.urlsplit(r.location).hostname != HOST:
-                return url, r.location, r
-            url = r.location
+            if urllib.parse.urlsplit(target).hostname != HOST:
+                return url, target, r
+            url = target
             if "/pluginfile.php/" in url:
                 return url, None, r
         raise MoodleError(f"跳转太多：{url}")
@@ -373,12 +377,12 @@ class MoodleClient:
         url = self.abs(url)
         for _ in range(max_hops):
             r = self._request(url, stream_to=dest, check=check, max_bytes=max_bytes)
-            if not _is_redirect(r):
+            target = _redirect_target(r)
+            if target is None:
                 if r.status != 200:
                     raise MoodleError(f"下载失败 {url} -> {r.status}")
                 return r
-            _check_login_url(r.location)
-            url = r.location
+            url = target
         raise MoodleError(f"跳转太多：{url}")
 
 
@@ -401,8 +405,11 @@ def multipart(fields: list[tuple[str, str]], files: list[tuple[str, str, bytes]]
     return bytes(out), f"multipart/form-data; boundary={boundary}"
 
 
-def _is_redirect(r: Response) -> bool:
-    return bool(r.location) and r.status in (301, 302, 303, 307, 308)
+def _redirect_target(r: Response) -> str | None:
+    if r.status not in (301, 302, 303, 307, 308) or not r.location:
+        return None
+    _check_login_url(r.location)
+    return r.location
 
 
 def _check_login_url(url: str) -> None:

@@ -15,13 +15,16 @@ import re
 import sqlite3
 import time
 import urllib.error
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from . import features as F
 from .paths import load_settings
 from .edlib import DB_PATH as ED_DB
+from .edquery import thread_refs
 from .moodlelib import MoodleAuthError, MoodleClient, MoodleError, MoodleRefused, db_connect, get_state
 from .syncer import ASSETS, course_code
+from .timestamps import stamp
 
 # 没网、Moodle 抽风：这些错误只影响 Moodle 那一块，Ed 部分读的是本地库，照常给
 NETWORK_ERRORS = (MoodleError, urllib.error.URLError, TimeoutError, ConnectionError)
@@ -49,9 +52,9 @@ def _ed_conn() -> sqlite3.Connection | None:
     这时候待办里 Ed 部分全是空的，却不会再提醒“Ed 还没同步”，看起来像是真的没有新东西。
     """
     db = ED_DB
-    if not db.exists():
+    if not load_settings().get("use_ed", True) or not db.exists():
         return None
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     try:
         synced = con.execute("SELECT 1 FROM runs WHERE finished_at IS NOT NULL LIMIT 1").fetchone()
@@ -98,12 +101,13 @@ def ed_announcements(con: sqlite3.Connection, days: int) -> list[dict]:
         read = {r["thread_id"] for r in con.execute("SELECT thread_id FROM thread_state WHERE is_seen = 1")}
     except sqlite3.OperationalError:       # 旧版本建的库，还没有这张表
         read = set()
-    rows = con.execute("""SELECT t.id, t.number, t.title, t.created_at, t.url, c.code FROM threads t
+    rows = con.execute("""SELECT t.id, t.course_id, t.number, t.title, t.created_at, t.url, c.code AS course_code FROM threads t
                           JOIN courses c ON c.id = t.course_id
                           WHERE c.tracked = 1 AND t.type = 'announcement'
                             AND julianday(t.created_at) >= julianday(?)
                           ORDER BY julianday(t.created_at) DESC""", (since,)).fetchall()
-    return [{"course": _code(r["code"]), "source": "ed", "ref": f"{_code(r['code'])}#{r['number']}",
+    refs = thread_refs(con, rows)
+    return [{"course": _code(r["course_code"]), "source": "ed", "ref": refs[r["id"]],
              "title": r["title"], "time": r["created_at"], "url": r["url"], "seen": r["id"] in read} for r in rows]
 
 
@@ -113,8 +117,8 @@ def ed_unread_replies(con: sqlite3.Connection) -> list[dict]:
     Ed 先告诉我们又多了一条没读的，正文要等下次同步才有。所以记号用发现的时间，不用最后一条回复的时间，不然正文一到又会变一次。
     """
     try:
-        rows = con.execute("""SELECT t.id, t.number, t.title, t.url, c.code, u.new_reply_count, u.is_mine, u.is_watched,
-                                     (SELECT max(r.created_at) FROM replies r WHERE r.thread_id = t.id) AS last
+        rows = con.execute("""SELECT t.id, t.course_id, t.number, t.title, t.url, c.code AS course_code, u.new_reply_count, u.is_mine, u.is_watched,
+                                     (SELECT r.created_at FROM replies r WHERE r.thread_id = t.id ORDER BY julianday(r.created_at) DESC, r.id DESC LIMIT 1) AS last
                               FROM thread_state u JOIN threads t ON t.id = u.thread_id
                               JOIN courses c ON c.id = t.course_id
                               WHERE c.tracked = 1 AND u.new_reply_count > 0
@@ -126,23 +130,18 @@ def ed_unread_replies(con: sqlite3.Connection) -> list[dict]:
     except sqlite3.OperationalError:       # 旧版本建的库，还没有这张表
         found = {}
     out = []
+    refs = thread_refs(con, rows)
     for r in rows:
         new = found.get(r["id"])
-        out.append({"ref": f"{_code(r['code'])}#{r['number']}", "title": r["title"], "new": r["new_reply_count"],
+        ref, code = refs[r["id"]], _code(r["course_code"])
+        out.append({"ref": ref, **({"course": code} if not ref.startswith(code + "#") else {}), "title": r["title"], "new": r["new_reply_count"],
                     "mine_or_watched": bool(r["is_mine"] or r["is_watched"]), "last": new["at"] if new and new["last"] == r["last"] else r["last"],
                     "mark": new["at"] if new else r["last"], "url": r["url"]})
     return out
 
 
-def _ts(iso: str | None) -> float:
-    try:
-        return datetime.fromisoformat(iso).timestamp() if iso else 0.0
-    except ValueError:
-        return 0.0
-
-
 def by_time(news: list[dict]) -> list[dict]:
-    return sorted(news, key=lambda n: _ts(n["time"]), reverse=True)
+    return sorted(news, key=lambda n: stamp(n["time"]), reverse=True)
 
 
 def new_files(courses: list[dict], days: int) -> list[dict]:
@@ -202,9 +201,21 @@ def with_states(out: dict, items: list[dict], now: float, read: set[int] | None 
             "possibly_missing": kept("possibly_missing") + [a for a in items if a["missing"]]}
 
 
-def build(client: MoodleClient | None, courses: list[dict], days: int = 7) -> dict:
+def build(client: MoodleClient | None, courses: list[dict] | None = None, days: int = 7) -> dict:
+    """courses 没指定时读取跟踪的课。取不到课程列表也保留独立的日历和本地数据。"""
     notes: list[str] = []
     out: dict = {"days": days, "generated_at": datetime.now(timezone.utc).isoformat(timespec="minutes")}
+    if courses is None:
+        courses = []
+        if client is not None:
+            from . import jobs
+            try:
+                with closing(db_connect()) as moodle:
+                    courses = jobs.tracked_courses(moodle, jobs.load_courses(client, moodle))
+            except MoodleAuthError:
+                client = None  # 下面的 due 仍可使用日历订阅
+            except NETWORK_ERRORS:
+                notes.append("Moodle 课程列表暂时无法读取：作业汇总和 Moodle 公告缺失")
 
     sources: set[str] = set()
     try:
@@ -222,6 +233,8 @@ def build(client: MoodleClient | None, courses: list[dict], days: int = 7) -> di
     now = int(time.time())
     read_all = client is not None and bool(courses)
     for c, what in ((c, what) for c in courses for what in ("作业汇总", "公告")):
+        if client is None:
+            break
         try:
             if what == "公告":
                 news += [{"course": course_code(c), "source": "moodle", "ref": None, "title": n["title"], "time": n["time"], "url": n["url"]}

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .timestamps import parse_iso, stamp
+
 HOUR = 3600
 STAGES = {3: 0, 24: 5, 72: 15}   # 离截止还剩这么多小时时各提醒一次 -> 排在第几位
 DRAFT = (0.5, 1, 2, 3, 6, 12, 24, 72)                    # 作业还在草稿里：离截止还剩这么多小时时各提醒一次，越近越勤
@@ -78,8 +80,8 @@ def replies(data: dict, now: float) -> tuple[list[dict], list[dict]]:
 
     def counts(r: dict) -> bool:
         try:
-            return bool(r.get("mine_or_watched")) or not r.get("last") or datetime.fromisoformat(r["last"]).timestamp() >= since
-        except ValueError:
+            return bool(r.get("mine_or_watched")) or not r.get("last") or parse_iso(r["last"]).timestamp() >= since
+        except (ValueError, OverflowError, OSError):
             return True
     every = data.get("ed_unread_replies") or []
     return [r for r in every if counts(r)], [r for r in every if not counts(r)]
@@ -96,13 +98,6 @@ def arrivals(data: dict, now: float) -> dict[str, list[tuple[str, dict]]]:
             "files": [(f"file:{f.get('id') or f['path']}:{f.get('synced_at')}", f) for f in data.get("new_files") or [] if f.get("path")],
             "news": [(f"news:{n.get('url')}:{n.get('title')}", n) for n in data.get("announcements") or []],
             "mails": [(f"mail:{x.get('id')}", x) for x in post.get("items") or []]}
-
-
-def stamp(iso: str | None) -> float:
-    try:
-        return datetime.fromisoformat(iso).timestamp() if iso else 0.0
-    except ValueError:
-        return 0.0
 
 
 def unseen(data: dict, read: dict[str, float], now: float, stay: float = 0) -> dict[str, list[dict]]:
@@ -165,7 +160,7 @@ def alerts(data: dict, now: float, lang: str = "zh") -> list[dict]:
             action="update" if click else "settings")
     for r in data.get("ed_unread_replies") or []:
         if r.get("mine_or_watched"):          # 别人的帖子不打扰
-            add((50, 0), reply_key(r), str(r["ref"]).split("#")[0], r.get("title"),
+            add((50, 0), reply_key(r), r.get("course") or str(r["ref"]).split("#")[0], r.get("title"),
                 w["reply"].format(n=r["new"]), r.get("url"))
     return sorted(out, key=lambda a: a["rank"])
 

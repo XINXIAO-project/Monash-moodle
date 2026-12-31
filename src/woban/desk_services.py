@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -20,9 +21,10 @@ from pathlib import Path
 from typing import Any
 
 from . import theme
-from .browser_login import okta_since
+from .browser_login import OKTA_HOURS, okta_hours, okta_since
 from .local_state import atomic_write
 from .paths import DATA_DIR, SECRETS_DIR, load_settings, page_timezone, save_settings
+from .timestamps import stamp
 
 SERVICES = ("mail", "ontrack", "attendance")
 # 接上了没有，和 AI 能不能准备改动。窗口只开前一个；断开时两个都关
@@ -207,7 +209,24 @@ def due(name: str) -> bool:
         return since > MINUTES[name] * 60
     from . import attendance, attendance_auto
     return bool(load_settings().get("attendance_auto_sync", True)
-                and attendance_auto.due(attendance._load()["records"], attendance_auto.last_auto_run(), datetime.now(attendance.TZ)))
+                and (attendance_auto.due(attendance._load()["records"], attendance_auto.last_auto_run(), datetime.now(attendance.TZ))
+                     or since > RETRY_MINUTES * 60 and _early(name)))
+
+
+def _early(name: str) -> bool:
+    """这一样还登录着，但是该趁 Okta 还认得登录窗口，在后台先换一份新的了。等到过期再换，多半就要用户本人登录。
+
+    OnTrack 的登录管 7 天，一天换一次，就总有 6 天以上。考勤的管不到一天，在 Okta 快到头的时候换，能多用几个小时。
+    """
+    hours = okta_hours()
+    if hours is None or not load_settings().get("auto_relogin", True):
+        return False
+    if name == "ontrack":
+        from . import ontrack
+        ends = ontrack.login_ends()
+        return ends is not None and ends - time.time() < 6 * 86400
+    from . import attendance_auto
+    return hours > OKTA_HOURS - 1 and attendance_auto.hours_since_login() > 1
 
 
 def refresh(name: str) -> int:
@@ -273,11 +292,14 @@ def _get_tasks() -> str:
     from . import ontrack
     try:
         ontrack.sync()
-        return ""
     except ontrack.OnTrackAuthError:
         return "out"
     except ontrack.OnTrackError:
         return "offline"
+    if _early("ontrack"):
+        with contextlib.suppress(Exception):             # 没换成也不要紧，现在这份还没过期
+            ontrack.renew()
+    return ""
 
 
 def _get_classes() -> str:
@@ -289,6 +311,9 @@ def _get_classes() -> str:
         if not attendance_session.maintain(force=True).get("authenticated"):
             return "out"
         attendance.sync(7)
+    if _early("attendance"):
+        with contextlib.suppress(Exception):
+            attendance_session.renew(fresh=True)
     return ""
 
 
@@ -394,9 +419,24 @@ def portal() -> str:
     return attendance.ORIGIN + "/student/Default.aspx"
 
 
+def _asks(name: str) -> bool:
+    """登录过期了，要不要在待办里请用户重新登录。
+
+    考勤网站上这几天一节课都没有（放假）的话先不说：为它登录没有用，下次登录 Moodle 时它自己就回来了。
+    一周没读到过了还是要说，不然开学了也不知道。
+    """
+    if not connected(name) or problem(name) != "out":
+        return False
+    if name == "attendance":
+        from . import attendance
+        with contextlib.suppress(Exception):                 # 存的东西坏了：照常说
+            return bool(classes()) or time.time() - stamp(attendance._load().get("last_success")) > 7 * 86400
+    return True
+
+
 def add(data: dict) -> dict:
     """把接上的这几样并进待办那份数据：OnTrack 快到期的算进 due，别的放在 services 里。"""
-    extra: dict[str, Any] = {"out": [n for n in SERVICES if connected(n) and problem(n) == "out"]}
+    extra: dict[str, Any] = {"out": [n for n in SERVICES if _asks(n)]}
     now = time.time()
     data["due"] = [d for d in data.get("due") or [] if not str(d.get("id")).startswith("ontrack:")]        # 再并一次时不会重复
     for name in SERVICES:

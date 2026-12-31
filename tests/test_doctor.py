@@ -49,7 +49,7 @@ def test_the_report_names_nobody(monkeypatch):
     """报告会被贴到公开的 Issues 里：学生的名字和电脑的用户名都不能在里面。"""
     monkeypatch.setattr(jobs, "have_ed_token", lambda: True)
     monkeypatch.setattr(doctor.edlib, "EdClient", lambda: type("Ed", (), {"me": lambda self: {"user": {"name": "Sample Student", "email": "s@example.edu"}}})())
-    files = Path.home() / "Woban" / "files"
+    files = Path.home() / "Anban" / "files"
     monkeypatch.setattr(doctor, "CHECKS", [doctor.check_ed, lambda: doctor._check("设置", doctor.OK, f"课件在 {files} " + json.dumps({"files_dir": str(files)}))])
     said = doctor.render(doctor.run())
     assert "Ed 令牌：有效" in said and "Sample" not in said and "example.edu" not in said

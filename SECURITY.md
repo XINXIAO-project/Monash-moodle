@@ -4,7 +4,7 @@
 
 Please report security problems privately through GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. Don't open a public issue, and don't paste cookies, tokens, calendar links or screenshots of your Moodle pages into the report.
 
-Woban is maintained by students in their own time. Confirmed problems are fixed in the next release.
+Anban is maintained by students in their own time. Confirmed problems are fixed in the next release.
 
 ## Supported versions
 

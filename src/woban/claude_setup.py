@@ -105,11 +105,13 @@ def connected(path: Path) -> bool:
 
 def write_desktop_config(path: Path, command: list[str]) -> Path | None:
     """加上（或更新）mcpServers.monash，其他内容原样保留。返回备份文件路径。"""
-    cfg, backup = {}, None
+    backup = None
     if path.exists():
         cfg, raw = _read_config(path)
         backup = path.with_name(path.name + f".bak-{time.strftime('%Y%m%d%H%M%S')}")
         backup.write_text(raw, encoding="utf-8")
+    else:
+        cfg = {}
     cfg.setdefault("mcpServers", {})[SERVER_NAME] = {"command": command[0], "args": command[1:]}
     _write_config(path, cfg)
     return backup

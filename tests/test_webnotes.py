@@ -96,6 +96,26 @@ def test_ed_document_slides_become_text():
     assert [(f["id"], f["type"]) for f in files] == [(9, "document")] and "pipe" in files[0]["text"]
 
 
+def test_robots_http_statuses_use_the_same_rules_as_the_parser(monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    site = "https://example.github.io"
+    for code, allowed in [(401, False), (403, False), (404, True), (410, True), (503, None)]:
+        body = BytesIO()
+
+        def unavailable(req, timeout):
+            raise HTTPError(req.full_url, code, "test", {}, body)
+
+        monkeypatch.setattr(W.urllib.request, "urlopen", unavailable)
+        rules = W.load_robots(site)
+        assert body.closed
+        if allowed is None:
+            assert rules is None
+        else:
+            assert rules.can_fetch(W.ROBOTS_AGENT, site + "/week1") is allowed
+
+
 def test_robots_txt_is_respected_and_cached(monkeypatch):
     import urllib.robotparser
     monkeypatch.setattr(W, "_robots", {})
@@ -111,3 +131,23 @@ def test_robots_txt_is_respected_and_cached(monkeypatch):
     assert not W.robots_allowed("https://example.github.io/drafts/a2/", loader)
     assert loads == ["https://example.github.io"]                      # 同一个站只取一次
     assert W.robots_allowed("https://x.github.io/a", lambda site: None)  # 取不到 robots.txt 就不拦
+
+
+def test_ed_links_and_search_labels_in_a_folder_with_a_hash(tmp_path, monkeypatch):
+    from contextlib import closing
+    from woban import content_index, edlib
+    path = tmp_path / "资料 #1" / "ed.db"
+    monkeypatch.setattr(W, "ED_DB", path)
+    monkeypatch.setattr(content_index, "ED_DB", path)
+    with closing(edlib.db_connect(path)) as con:
+        lessons.ensure_lessons_schema(con)
+        con.execute("INSERT INTO courses (id,code,tracked) VALUES (1,'FIT2102',1)")
+        con.execute("INSERT INTO lessons (id,course_id,title) VALUES (2,1,'Lab')")
+        con.execute("INSERT INTO lesson_files (id,lesson_id,course_id,type,title,url,local_path) "
+                    "VALUES (3,2,1,'webpage','Notes','https://example.invalid/notes','notes.md')")
+        con.commit()
+    assert content_index._ed_labels()["notes.md"][:2] == ("FIT2102", "Lab · Notes")
+    with closing(moodlelib.db_connect(tmp_path / "moodle.db")) as con:
+        assert W.collect_links(con) == [("FIT2102", "https://example.invalid/notes", "Notes")]
+        monkeypatch.setenv("WOBAN_USE_ED", "false")
+        assert W.collect_links(con) == []

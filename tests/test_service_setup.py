@@ -1,14 +1,12 @@
 """在 AI 里一句话接上邮箱或考勤：缺组件自动装、打开登录窗口、接好后同步并刷新工具列表。不联网。"""
 import json
 import time
-from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 from woban import gmail, paths, remote, service_setup
 from woban import mcp_server as M
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def wait():
@@ -25,13 +23,16 @@ def fresh(monkeypatch):
                                                   "result": None, "error": None})
 
 
-def test_package_lists_match_the_optional_dependencies():
-    tomllib = pytest.importorskip("tomllib")
-    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+def test_package_lists_match_the_optional_dependencies(project_metadata):
+    extras = project_metadata["optional-dependencies"]
+
+    def applies(requirement):
+        marker = Requirement(requirement).marker
+        return marker is None or marker.evaluate()
+
     for service in ("gmail", "attendance"):
-        declared = {r.split(";")[0].strip() for r in extras[service] if "win32" not in r}
-        ours = {r for r in service_setup.PACKAGES[service] if r != "tzdata"}
-        assert ours == declared, service
+        declared = {r.split(";", 1)[0].strip() for r in extras[service] if applies(r)}
+        assert set(service_setup.PACKAGES[service]) == declared, service
 
 
 def test_gmail_connect_installs_what_is_missing_then_logs_in(monkeypatch):

@@ -11,7 +11,7 @@ The desktop window, the CLI and the local MCP server all use the same modules: `
 
 ## Nothing is stored by default
 
-Woban looks at the newest 5 messages of the inbox (`gmail.LATEST`), without promotions and social
+Anban looks at the newest 5 messages of the inbox (`gmail.LATEST`), without promotions and social
 updates, and reads them from Gmail every time (`gmail.fill`). They go into a SQLite database in
 memory, so searching, threads and the to-do view work the same as on a mirror, and it is gone when
 the call ends. The desktop window keeps its 5 messages in the memory of the running pet: a child

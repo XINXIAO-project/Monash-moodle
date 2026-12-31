@@ -127,6 +127,21 @@ def test_mfa_required_preserves_previous_application_state(window, urls, text):
     window.close.assert_called_once()
 
 
+def test_a_new_sign_in_before_the_old_one_ends(window):
+    """登录还没过期也能换一份新的：先把窗口里旧的拿掉，不然网站直接就进去了。换不成的话，旧的照样能用，也不算过期。"""
+    A.STATE_FILE.write_text('old application state')
+    S.record('authenticated')
+    before, window.urls = S.read_status(), ['https://monashuni.okta.com/app']
+    with pytest.raises(A.AttendanceAuthError):
+        S.renew(fresh=True)
+    assert A.STATE_FILE.read_text() == 'old application state' and S.read_status() == before and attendance_auto._load() == {}
+    window.urls = [A.ORIGIN + '/student/Default.aspx']
+    assert S.renew(fresh=True)['status'] == 'recovered' and 'synthetic-app' in A.STATE_FILE.read_text()
+    assert attendance_auto.hours_since_login() < 0.1 and window.started == [('about:blank', True)] * 2
+    window.forget.assert_called_with('attendance.monash.edu.my')
+    window.go.assert_called_with(A.ORIGIN + '/student/Default.aspx')
+
+
 def test_no_network_is_not_a_failed_sign_in(window):
     H.reach.side_effect = urllib.error.URLError('no network')
     with pytest.raises(urllib.error.URLError):

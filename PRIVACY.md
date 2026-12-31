@@ -4,7 +4,7 @@ Last updated: 25 December 2026
 
 **English** · [中文摘要](#中文摘要)
 
-Woban is open-source, self-hosted software. It is not a hosted service: each person runs it on their own computer or their own server, with their own accounts and credentials. The maintainer does not operate a shared server for other users and does not receive anyone's data.
+Anban is open-source, self-hosted software. It is not a hosted service: each person runs it on their own computer or their own server, with their own accounts and credentials. The maintainer does not operate a shared server for other users and does not receive anyone's data.
 
 This policy explains what the software accesses, where that data goes, and how to remove it.
 
@@ -15,11 +15,11 @@ Depending on which parts you set up, the software signs in as you and reads:
 - **Moodle** (learning.monash.edu): courses, files, assignments, grades, feedback, announcements, messages and calendar events.
 - **Ed** (edstem.org): posts, replies, lessons and lesson progress.
 - **Google Drive** (optional, separate from Gmail): course-linked Google Docs, Slides, Sheets and Drive files that your account can access, exported to your own machine.
-- **Gmail** (optional): if you connect a Google account, messages, threads, labels and attachments, through the Gmail API. Woban looks at the newest 5 inbox messages and does not store them.
+- **Gmail** (optional): if you connect a Google account, messages, threads, labels and attachments, through the Gmail API. Anban looks at the newest 5 inbox messages and does not store them.
 - **Attendance** (optional): your attendance records on the university attendance portal.
 - **OnTrack / Doubtfire** (optional): if you connect an OnTrack site, your enrolled units, tasks, due dates, grades, task sheets, resources and tutor comments. Access tokens and refresh cookies stay in `secrets/ontrack-session.json` (owner-only), and synced snapshots stay locally under `data/ontrack/`. By default MCP tools are read-only; optional write actions (`ontrack_write_enabled`) require explicit preview and confirmation and never submit graded files via MCP.
 
-Gmail access is requested only when you choose to connect it. The package includes a Google OAuth client (a "desktop app" named 窝伴 Woban, registered by the maintainer) so you can sign in without creating your own. It only tells Google which app is asking; your mail goes from Google straight to your own computer and never passes through the maintainer, who cannot see your tokens or messages. You can use your own client instead with `--client`. Connecting from the desktop pet's window asks for `gmail.readonly` only. Connecting from an AI app or with `monash gmail login` asks for `gmail.modify` by default, which lets it read mail and, when you ask for it, create drafts, send a draft you reviewed or change labels (archive, mark as read, star). It cannot permanently delete email. If you only want reading, log in with `--read-only` and it asks for `gmail.readonly` instead. Every mailbox action and every attendance check-in runs only after you review the full preview and confirm that specific action.
+Gmail access is requested only when you choose to connect it. The package includes a Google OAuth client (a "desktop app" registered by the maintainer under 窝伴 Woban, the earlier name of this program) so you can sign in without creating your own. It only tells Google which app is asking; your mail goes from Google straight to your own computer and never passes through the maintainer, who cannot see your tokens or messages. You can use your own client instead with `--client`. Connecting from the desktop pet's window asks for `gmail.readonly` only. Connecting from an AI app or with `monash gmail login` asks for `gmail.modify` by default, which lets it read mail and, when you ask for it, create drafts, send a draft you reviewed or change labels (archive, mark as read, star). It cannot permanently delete email. If you only want reading, log in with `--read-only` and it asks for `gmail.readonly` instead. Every mailbox action and every attendance check-in runs only after you review the full preview and confirm that specific action.
 
 The software also asks GitHub every few hours whether a new version is out. GitHub sees your IP address and the version you have, nothing else. Turn it off with `monash config update_check false`.
 
@@ -40,7 +40,7 @@ The software does not use your data for advertising, does not sell it, and does 
 - Mail is not stored. It is read from Gmail when needed and held in memory only. The exceptions are ones you ask for on the command line: a copy made with `monash gmail sync --query` and attachments you download. `monash gmail forget` deletes both.
 - Synced data (course files, posts) is stored on the machine that runs your instance: your own computer, or a server you control.
 - Sign-in state (Moodle session, Ed token, Google OAuth tokens) is stored on that same machine in a private, owner-only directory. Passwords are never stored; Google sign-in happens in your own browser.
-- The sign-in window has a browser folder of its own (`browser-profile`). The university's Okta sign-in stays in there: Woban uses it to sign in to Moodle, OnTrack and attendance again, but does not read or copy it. The window that university pages open in has another folder (`pages-1`), where Woban puts its own Moodle, OnTrack and attendance sign-ins. That folder is deleted when you choose your usual browser in Settings.
+- The sign-in window has a browser folder of its own (`browser-profile`). The university's Okta sign-in stays in there: Anban uses it to sign in to Moodle, OnTrack and attendance again, but does not read or copy it. The window that university pages open in has another folder (`pages-1`), where Anban puts its own Moodle, OnTrack and attendance sign-ins. That folder is deleted when you choose your usual browser in Settings.
 - When something goes wrong in the background, what happened is written to `data/errors.log` on that same machine, with sign-ins blanked out. The detailed report on the check page includes the last few. Nobody else sees it unless you pass that report on.
 - Nothing is sent to the maintainer or to any analytics or telemetry service.
 
@@ -63,7 +63,7 @@ Data stays until you delete it. You can at any time:
 
 - revoke Google access at <https://myaccount.google.com/permissions>;
 - delete the local data and credentials by removing the instance's data directory (`WOBAN_HOME`, or `WOBAN_DATA` and `WOBAN_SECRETS` if you set them separately);
-- open the `Uninstall` file for your system and answer `y`. This ends the access you gave Woban on Google, then deletes everything it keeps on your computer. If something could not be deleted, it says so.
+- open the `Uninstall` file for your system and answer `y`. This ends the access you gave Anban on Google, then deletes everything it keeps on your computer. If something could not be deleted, it says so.
 
 Copies already downloaded (for example an attachment) remain on your machine until you delete them, even if the original is later deleted at the source.
 
@@ -80,7 +80,7 @@ Changes to this policy are published in this file, with the history visible in t
 - 这是开源、自托管的软件：每个人在自己的电脑或自己的服务器上运行，维护者不运营共享服务，也收不到任何人的数据。
 - 邮件不存下来：默认只看收件箱里最新的 5 封，用的时候直接从 Gmail 读，只放在内存里。只有你自己用命令行要的才会存：`monash gmail sync --query` 留的副本，和下载的附件。`monash gmail forget` 一起删掉。
 - 数据（课件、帖子）和登录凭据只保存在运行实例的那台机器上，凭据存放在仅本人可读的目录，不保存密码。
-- 登录窗口用自己的浏览器目录（`browser-profile`），学校的 Okta 登录只留在那里面：窝伴靠它重新登录 Moodle、OnTrack 和考勤，不读取也不复制它。点开学校网页的那个窗口用另一个目录（`pages-1`），里面放的是窝伴自己的 Moodle、OnTrack 和考勤登录。在设置里改用平时的浏览器，这个目录就会删掉。
+- 登录窗口用自己的浏览器目录（`browser-profile`），学校的 Okta 登录只留在那里面：安伴靠它重新登录 Moodle、OnTrack 和考勤，不读取也不复制它。点开学校网页的那个窗口用另一个目录（`pages-1`），里面放的是安伴自己的 Moodle、OnTrack 和考勤登录。在设置里改用平时的浏览器，这个目录就会删掉。
 - 后台出错时，经过记在同一台机器的 `data/errors.log` 里，登录凭据先遮掉。检查页的详细报告会带上最近几条，除非你自己把报告发给别人，没有人看得到。
 - Gmail 为可选功能；在桌宠的窗口里连接只申请 `gmail.readonly`；在 AI 软件里连接或运行普通的 `monash gmail login` 默认申请 `gmail.modify`，可以读邮件、创建草稿、发送已审阅的草稿和修改标签。只需要读取时用 `monash gmail login --read-only`，申请 `gmail.readonly`。邮箱操作在你确认具体内容后才执行，软件不提供彻底删除邮件的操作。
 - Google 课程文件另用 `monash google login` 授权，独立保存令牌，只申请 `https://www.googleapis.com/auth/drive.readonly`；该权限允许读取账号有权访问的全部 Drive 文件，课程导出器实际处理所选课程中链接的文件，不能修改文件，也不授予 Gmail 权限。Docs、Slides 默认导出 PDF（Docs 可改 DOCX），Sheets 导出 XLSX，其他文件保留原格式。API 受限或文件过大时会尝试专用登录浏览器的 Google 会话，Cookie 只在内存中；失败项在索引中保留链接和原因。`monash google logout` 先吊销授权再删除本机令牌，失败则保留令牌供重试。
@@ -88,13 +88,13 @@ Changes to this policy are published in this file, with the history visible in t
 - OnTrack / Doubtfire 为可选功能；登录后令牌与刷新 Cookie 仅保存在 `secrets/ontrack-session.json`（仅本人可读），同步的任务快照与任务书保存在本机 `data/ontrack/`。MCP 默认只读；开启可选写操作（`ontrack_write_enabled`）后每次操作也须先展示预览并获确认，且不通过 MCP 提交作业文件。
 - 数据只发给你连接的服务（Moodle、Ed、Google、考勤门户、OnTrack）和你接入的 AI 应用（仅限它代你查询的结果）；不用于广告、不出售、不用于训练模型。
 - 使用 Google API 获取的数据遵守 Google API Services User Data Policy 及其 Limited Use 要求。
-- 可随时在 <https://myaccount.google.com/permissions> 撤销 Google 授权。卸载时回答 `y`，会先撤销你给窝伴的 Google 授权，再删掉它在这台电脑上存的全部数据；有删不掉的会告诉你。
+- 可随时在 <https://myaccount.google.com/permissions> 撤销 Google 授权。卸载时回答 `y`，会先撤销你给安伴的 Google 授权，再删掉它在这台电脑上存的全部数据；有删不掉的会告诉你。
 
 ## On-demand submitted assignments / 按需读取已交作业
 
-In the default profile, assignment submission and feedback tools read only what the signed-in account can access on its current Moodle assignment page. Attachments are downloaded on demand into `data/submissions/`, separate from course files, search indexes, the local course library and course exports. Cached copies stay on the computer that runs Woban until you delete them; deleting this directory removes them. AI clients receive the requested extracted document text and visible grading feedback through MCP. Binary-file responses expose a local host path, not a public download URL. Materials-only profiles block these reads, including the `read_file` submission-path route.
+In the default profile, assignment submission and feedback tools read only what the signed-in account can access on its current Moodle assignment page. Attachments are downloaded on demand into `data/submissions/`, separate from course files, search indexes, the local course library and course exports. Cached copies stay on the computer that runs Anban until you delete them; deleting this directory removes them. AI clients receive the requested extracted document text and visible grading feedback through MCP. Binary-file responses expose a local host path, not a public download URL. Materials-only profiles block these reads, including the `read_file` submission-path route.
 
-默认账号按需读取当前 Moodle 会话有权访问的提交文件和反馈；附件缓存于 `data/submissions/`，不进入课程课件、搜索索引、课程浏览页或整课导出。缓存留在运行窝伴的电脑上，要清理就手动删掉这个目录。通过 MCP 读取时，相关文档正文和可见评分反馈会发送给调用的 AI 客户端；二进制文件返回本地路径，不提供公开下载链接。仅课程资料模式同时封锁直接详情和 `read_file` 的提交路径。
+默认账号按需读取当前 Moodle 会话有权访问的提交文件和反馈；附件缓存于 `data/submissions/`，不进入课程课件、搜索索引、课程浏览页或整课导出。缓存留在运行安伴的电脑上，要清理就手动删掉这个目录。通过 MCP 读取时，相关文档正文和可见评分反馈会发送给调用的 AI 客户端；二进制文件返回本地路径，不提供公开下载链接。仅课程资料模式同时封锁直接详情和 `read_file` 的提交路径。
 
 ## Attendance recovery
 

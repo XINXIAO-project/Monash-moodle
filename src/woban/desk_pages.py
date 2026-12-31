@@ -17,10 +17,12 @@ from . import units as unit_names
 from .edlib import TOKEN_PAGE
 from .pet_looks import DEFAULT, LOOKS
 from .pet_moves import MOVES, PACKS, of
+from .timestamps import parse_iso
 from .units import Unit
 from .update_check import ISSUES, LATEST_PAGE
 
-NAMES = {"zh": "窝伴", "en": "Woban"}        # 同一个名字：窝伴的拼音，听起来也像 wombat
+NAMES = {"zh": "安伴", "en": "Anban"}        # 安心的安，陪伴的伴；英文名是它的拼音
+OLD_NAMES = {"zh": "窝伴", "en": "Woban"}    # 1.0.5 和更早叫这个：桌面上的图标、开着的窗口还可能是旧名字
 # 学期的总评不在 Moodle 上。两个入口都是学校“Your results – when and how”那一页给的
 RESULTS, WES_RESULTS = "https://profile.student.monash/course-progress", "https://my.monash.edu/wes/exam/results"
 NAME_MAX = 16                                    # 桌宠的名字最多几个字
@@ -169,12 +171,12 @@ WORDS = {
         "token": "连接 Ed", "token_1": "打开 Ed 的令牌页面（会在浏览器里打开）", "token_2": "点 Create Token，名字随便写，然后复制生成的那一串",
         "token_3": "粘贴到下面", "token_box": "Ed 令牌", "token_do": "连接", "token_note": "令牌只存在这台电脑上，随时可以在 Ed 的同一个页面删掉。",
         "units": "选课", "units_do": "勾上的课会同步课件、帖子和截止日期。", "units_ed": "只在 Ed 上", "save": "保存", "units_none": "Moodle 上没有找到你的课",
-        "saved": "已保存", "start_failed": "没能设成开机时出现。要是安全软件弹出了提示，选“允许”，再试一次。", "start_allow": "还差一步，苹果要你自己打开：在刚出现的“登录项”那一页，找到 woban，把它打开。", "ed_ok": "Ed 连接好了", "ed_bad": "Ed 不认这个令牌。重新复制一次，注意要复制完整。", "ed_off": "好的，以后不再提醒 Ed。需要时可以在设置里连接。",
+        "saved": "已保存", "start_failed": "没能设成开机时出现。要是安全软件弹出了提示，选“允许”，再试一次。", "start_allow": "还差一步，苹果要你自己打开：在刚出现的“登录项”那一页，找到 woban（就是安伴），把它打开。", "ed_ok": "Ed 连接好了", "ed_bad": "Ed 不认这个令牌。重新复制一次，注意要复制完整。", "ed_off": "好的，以后不再提醒 Ed。需要时可以在设置里连接。",
         "ed_net": "连不上 Ed，检查一下网络再试。", "pick_one": "至少选一门课", "no_browser": "没有找到 Chrome、Edge 或 Brave。装一个再登录。",
         "joined": "已接好。重新打开那个软件，就可以问它“这周我有什么要交的”。", "join_quit": "Claude 还开着。先完全退出它（右下角托盘图标，右键，Quit），再点一次“接上”。",
         "join_bad": "没能自动接上，它的配置文件和预期的不一样。", "gone": "这个文件不在了，可能被老师换过。同步一次再试。",
         "s_account": "账号和课程", "s_moodle_ok": "已登录，用着桌宠会自动保持", "s_moodle_no": "没有登录", "s_moodle_again": "重新登录",
-        "s_pages": "学校网页在哪里打开", "s_pages_do": "窝伴的窗口已经登录好，不用再过 Okta。", "s_pages_ours": "窝伴的窗口", "s_pages_usual": "平时的浏览器",
+        "s_pages": "学校网页在哪里打开", "s_pages_do": "安伴的窗口已经登录好，不用再过 Okta。", "s_pages_ours": "安伴的窗口", "s_pages_usual": "平时的浏览器",
         "s_ed_ok": "已连接", "s_ed_no": "没有连接", "s_ed_off": "已设为不用", "s_ed_change": "换令牌", "s_units": "我的课", "s_units_none": "还没选",
         "s_sync": "同步", "s_auto": "自动同步", "s_auto_do": "桌宠开着时，每小时拿一次新课件和新帖子。", "s_size": "单个文件最大", "s_size_do": "超过的不下载，只留一个链接。",
         "s_any": "不限", "s_video": "下载录像", "s_video_do": "一个录像常常有几百 MB，默认不下。",
@@ -236,12 +238,12 @@ WORDS = {
         "token": "Connect Ed", "token_1": "Open the token page on Ed (in your browser)", "token_2": "Choose Create Token, give it any name, and copy the result",
         "token_3": "Paste it below", "token_box": "Ed token", "token_do": "Connect", "token_note": "The token stays on this computer. You can delete it on the same Ed page at any time.",
         "units": "Choose units", "units_do": "Ticked units bring in their files, posts and due dates.", "units_ed": "Only on Ed", "save": "Save", "units_none": "No units found on Moodle",
-        "saved": "Saved", "start_failed": "Could not set it to start with the computer. If a security program asks, choose Allow, then try again.", "start_allow": "One more step, which your Mac leaves to you: find woban on the Login Items page that just opened and switch it on.", "ed_ok": "Ed is connected", "ed_bad": "Ed did not accept this token. Copy it again and make sure you have all of it.", "ed_off": "Fine, Ed will not be mentioned again. You can connect it in Settings later.",
+        "saved": "Saved", "start_failed": "Could not set it to start with the computer. If a security program asks, choose Allow, then try again.", "start_allow": "One more step, which your Mac leaves to you: find woban, which is Anban, on the Login Items page that just opened and switch it on.", "ed_ok": "Ed is connected", "ed_bad": "Ed did not accept this token. Copy it again and make sure you have all of it.", "ed_off": "Fine, Ed will not be mentioned again. You can connect it in Settings later.",
         "ed_net": "Cannot reach Ed. Check your connection and try again.", "pick_one": "Choose at least one unit", "no_browser": "No Chrome, Edge or Brave found. Install one, then sign in.",
         "joined": "Connected. Reopen that app and ask it “What do I have due this week?”", "join_quit": "Claude is still open. Quit it completely (tray icon, right-click, Quit), then press Connect again.",
         "join_bad": "Could not connect it: its settings file is not in the expected format.", "gone": "This file is no longer here. It may have been replaced. Sync, then try again.",
         "s_account": "Accounts and units", "s_moodle_ok": "Signed in. The pet keeps it that way", "s_moodle_no": "Not signed in", "s_moodle_again": "Sign in again",
-        "s_pages": "Where university pages open", "s_pages_do": "Woban's window is already signed in, so there is no Okta step.", "s_pages_ours": "Woban's window", "s_pages_usual": "My usual browser",
+        "s_pages": "Where university pages open", "s_pages_do": "Anban's window is already signed in, so there is no Okta step.", "s_pages_ours": "Anban's window", "s_pages_usual": "My usual browser",
         "s_ed_ok": "Connected", "s_ed_no": "Not connected", "s_ed_off": "Set to not use Ed", "s_ed_change": "Change token", "s_units": "My units", "s_units_none": "None chosen",
         "s_sync": "Sync", "s_auto": "Sync by itself", "s_auto_do": "While the pet is on the desktop, new files and posts arrive every hour.", "s_size": "Largest file", "s_size_do": "Bigger files are not downloaded, only linked.",
         "s_any": "No limit", "s_video": "Download recordings", "s_video_do": "One recording is often several hundred MB, so this is off.",
@@ -418,7 +420,7 @@ class Pages:
     def moment(self, iso: str | None) -> str:
         """帖子、文件、同步的时间：今天的只说几点，其他说日期。"""
         try:
-            at = datetime.fromisoformat((iso or "").replace("Z", "+00:00")).astimezone()
+            at = parse_iso(iso or "").astimezone()
         except ValueError:
             return ""
         day = datetime.now().date()
@@ -530,7 +532,7 @@ class Pages:
                 none.append(f'<section id="{kind}" class="empty"><h2>{esc(title)}</h2><p class="soft">{esc(empty)}</p>{more}</section>')
 
         def reply(r: dict) -> str:
-            return self.line(str(r["ref"]).split("#")[0], r.get("title") or "", esc(t("unread", n=r["new"])), "", self.out(r.get("url")))
+            return self.line(r.get("course") or str(r["ref"]).split("#")[0], r.get("title") or "", esc(t("unread", n=r["new"])), "", self.out(r.get("url")))
         past = pet_alerts.replies(data, now)[1]
         shelf("replies", t("replies"), reply, top=lambda r: bool(r.get("mine_or_watched")), words=("replies_more", "replies_n"),
               after=f'<details id="replies-past"><summary class="soft">{t("replies_old", n=len(past))}</summary>{"".join(reply(r) for r in past)}</details>' if past else "", empty=t("no_replies"))

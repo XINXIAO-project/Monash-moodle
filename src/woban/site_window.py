@@ -1,10 +1,10 @@
-"""从窝伴点开的学校网页：开在窝伴自己的一个浏览器窗口里，带着窝伴已经有的登录，不用再过一次 Okta。
+"""从安伴点开的学校网页：开在安伴自己的一个浏览器窗口里，带着安伴已经有的登录，不用再过一次 Okta。
 
-  * 平时的浏览器里登录过学校没有，窝伴不知道，也不去看。在那边点开，常常又要登录一次。
-  * 这个窗口有自己的配置目录（HOME 下的 pages-1）。打开网页之前，先把窝伴手里的登录放进去：Moodle，和接上了的 OnTrack、考勤。
-    放的只有这几个网站自己的 cookie。Okta 的窝伴从来不取；别的网址还是用平时的浏览器打开。
+  * 平时的浏览器里登录过学校没有，安伴不知道，也不去看。在那边点开，常常又要登录一次。
+  * 这个窗口有自己的配置目录（HOME 下的 pages-1）。打开网页之前，先把安伴手里的登录放进去：Moodle，和接上了的 OnTrack、考勤。
+    放的只有这几个网站自己的 cookie。Okta 的安伴从来不取；别的网址还是用平时的浏览器打开。
   * 放的时候浏览器在后台开一两秒，放好就关。给用户看的那个窗口不开调试口，别的程序控制不了它。
-  * 窗口开着的时候放不进新的。这时候窝伴又重新登录过的话，就用下一个目录另开一个窗口，原来那个留给用户自己关。
+  * 窗口开着的时候放不进新的。这时候安伴又重新登录过的话，就用下一个目录另开一个窗口，原来那个留给用户自己关。
   * 喜欢用平时的浏览器，可以在设置里换（school_window）。
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ def _cookie(site: str, name: str, value: str, **more) -> dict:
 
 
 def logins() -> dict[str, list[dict]]:
-    """窝伴手里的登录：网站的主机名 → 要放进窗口的 cookie。没登录、没接上、已经过期的不在里面。"""
+    """安伴手里的登录：网站的主机名 → 要放进窗口的 cookie。没登录、没接上、已经过期的不在里面。"""
     got: dict[str, list[dict]] = {}
     settings = load_settings()
     with contextlib.suppress(moodlelib.MoodleAuthError, OSError):
@@ -99,7 +99,7 @@ def _wake_attendance() -> None:
 
 
 def ours(url: str) -> bool:
-    """这个网址该不该在窝伴的窗口里开：窝伴登录过的学校网站，而且用户没有改成平时的浏览器。"""
+    """这个网址该不该在安伴的窗口里开：安伴登录过的学校网站，而且用户没有改成平时的浏览器。"""
     return bool(load_settings().get("school_window", True)) and url.startswith("https://") and _host(url) in logins()
 
 
@@ -125,7 +125,7 @@ def _kept(folder: Path) -> dict[str, dict]:
 
 
 def _put(folder: Path, have: dict[str, list[dict]], want: dict[str, dict], kept: dict[str, dict]) -> None:
-    """把登录放进这个目录。以前放过、现在窝伴已经断开的网站，从里面拿掉。"""
+    """把登录放进这个目录。以前放过、现在安伴已经断开的网站，从里面拿掉。"""
     prefs = folder / "Default" / "Preferences"
     if not prefs.exists():                                   # 学校的网页都是英文的，不写这个，中文的浏览器每开一页都弹出来问要不要翻译。右键照样能翻译
         ensure_private_dir(prefs.parent)
@@ -140,7 +140,7 @@ def _put(folder: Path, have: dict[str, list[dict]], want: dict[str, dict], kept:
 
 
 def _ready(host: str) -> Path | None:
-    """给 host 用的那个目录，登录已经放好。窝伴自己没登录这个网站，或者开着的窗口太多，就是 None。"""
+    """给 host 用的那个目录，登录已经放好。安伴自己没登录这个网站，或者开着的窗口太多，就是 None。"""
     have = logins()
     if host not in have:
         return None
@@ -174,7 +174,7 @@ def prepare() -> None:
 
 
 def open_page(url: str) -> bool:
-    """在窝伴的窗口里打开 url。窝伴没登录这个网站，或者窗口没能准备好，返回 False，调用方改用平时的浏览器。"""
+    """在安伴的窗口里打开 url。安伴没登录这个网站，或者窗口没能准备好，返回 False，调用方改用平时的浏览器。"""
     exe, host = find_browser(), _host(url)
     if not exe or not ours(url):
         return False

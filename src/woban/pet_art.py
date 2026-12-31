@@ -96,22 +96,77 @@ def portrait(mood: str = "calm", look: str = DEFAULT) -> Picture:
     return [row[LEFT:LEFT + BODY_W] for row in frame(mood, look=look)[TOP:TOP + BODY_H]]
 
 
+@lru_cache(maxsize=None)
+def _apart(a: str | None, b: str | None) -> int:
+    """两个颜色差多少。身子和外面的分界最要紧，其次是眼睛、鼻子这些深色的。"""
+    if a == b or not a or not b:
+        return 0 if a == b else 500
+    one, two = bytes.fromhex(a[1:]), bytes.fromhex(b[1:])
+    return sum(abs(x - y) for x, y in zip(one, two)) * (3 if min(sum(one), sum(two)) < 230 else 1)
+
+
+def _fewer(lines: list[tuple[str | None, ...]], keep: int) -> list[tuple[str | None, ...]]:
+    """只留 keep 条：平均分成几段，每段抽掉一条，抽和前后最像的。颜色不混在一起，画面才清楚。"""
+    gone: set[int] = set()
+
+    def odd(i: int) -> int:
+        return min((sum(map(_apart, lines[i], lines[k])) for k in (i - 1, i + 1) if 0 <= k < len(lines) and k not in gone), default=1 << 30)
+    drop = len(lines) - keep
+    for part in range(drop):
+        gone.add(min(range(part * len(lines) // drop, (part + 1) * len(lines) // drop), key=odd))
+    return [line for i, line in enumerate(lines) if i not in gone]
+
+
+def _smaller(rows: Picture, size: int) -> Picture:
+    """比原来还小的图标，比如任务栏右下角的（16 到 24）。左右对称的两列一起抽，脸才不会歪。"""
+    lines, mid = [tuple(row) for row in rows if any(row)], BODY_W // 2
+    half = max(max(mid - x, x - mid + 1) for line in lines for x, colour in enumerate(line) if colour)        # 从正中间到最边上
+    times = min(1, size / max(2 * half, len(lines)))
+    lines = _fewer(lines, round(len(lines) * times))
+    pairs = _fewer([tuple(line[mid - 1 - i] for line in lines) + tuple(line[mid + i] for line in lines) for i in range(half)], round(half * times))
+    return [list(row) for row in zip(*(pair[:len(lines)] for pair in reversed(pairs)), *(pair[len(lines):] for pair in pairs))]
+
+
+@lru_cache(maxsize=None)
+def _mixed(colours: tuple[str | None, ...]) -> str | None:
+    """几个像素混成一个。有一部分是空的，就半透明：颜色后面多两位。"""
+    seen = [bytes.fromhex(colour[1:]) for colour in colours if colour]
+    if len(set(colours)) == 1:
+        return colours[0]
+    return "#" + bytes([*(sum(part) // len(seen) for part in zip(*seen)), 255 * len(seen) // len(colours)]).hex()
+
+
+def _between(rows: Picture, up: int, down: int) -> Picture:
+    """放大 up/down 倍，比如一倍半：新的一个像素盖住原来的哪几个，就把那几个混在一起。"""
+    def at(x: int, y: int) -> str | None:
+        return rows[y // up][x // up] if y < len(rows) * up and x < len(rows[0]) * up else None
+    return [[_mixed(tuple(at(x * down + i, y * down + j) for j in range(down) for i in range(down))) for x in range(-(-len(rows[0]) * up // down))]
+            for y in range(-(-len(rows) * up // down))]
+
+
 def _square(size: int, look: str) -> Picture:
-    """正方形的图标，像素放大整数倍，四周透明。"""
-    rows, scale = portrait(look=look), max(1, size // max(BODY_W, BODY_H))
-    left, top = (size - BODY_W * scale) // 2, (size - BODY_H * scale) // 2
-    return [[rows[(y - top) // scale][(x - left) // scale] if 0 <= y - top < BODY_H * scale and 0 <= x - left < BODY_W * scale else None
-             for x in range(size)] for y in range(size)]
+    """正方形的图标，四周透明，整只都在里面。放大整数倍最清楚；那样会空出一大圈的，放大到中间的倍数。"""
+    rows, across = portrait(look=look), max(BODY_W, BODY_H)
+    times = size // across
+    if not times:
+        rows = _smaller(rows, size)
+    elif times * across >= size * 0.8:
+        rows = [[colour for colour in row for _ in range(times)] for row in rows for _ in range(times)]
+    else:
+        rows = _between(rows, *max(((size * n // across, n) for n in (2, 3)), key=lambda scale: scale[0] / scale[1]))
+    left, top = (size - len(rows[0])) // 2, (size - len(rows)) // 2
+    empty: Row = [None] * size
+    return [empty] * top + [[None] * left + row + [None] * (size - left - len(row)) for row in rows] + [empty] * (size - top - len(rows))
 
 
 def argb(size: int, look: str = DEFAULT) -> bytes:
     """Linux 面板要的图标：每个像素四个字节，透明度在前。"""
-    return b"".join(b"\xff" + bytes.fromhex(colour[1:]) if colour else b"\0\0\0\0" for row in _square(size, look) for colour in row)
+    return b"".join(pixel[3:] + pixel[:3] for row in _square(size, look) for pixel in map(_rgba, row))
 
 
 @lru_cache(maxsize=None)                         # 一共就几十种颜色
 def _rgba(colour: str | None) -> bytes:
-    return bytes.fromhex(colour[1:]) + b"\xff" if colour else b"\0\0\0\0"
+    return (bytes.fromhex(colour[1:]) + b"\xff")[:4] if colour else b"\0\0\0\0"
 
 
 def _png(width: int, rows: Sequence[bytes]) -> bytes:
@@ -137,8 +192,8 @@ def strip(look: str, move: str) -> bytes:
 
 
 @lru_cache(maxsize=16)
-def ico(sizes: tuple[int, ...] = (32, 64, 256), look: str = DEFAULT) -> bytes:
-    """窗口和桌面快捷方式用的图标。"""
+def ico(sizes: tuple[int, ...] = (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 96, 256), look: str = DEFAULT) -> bytes:
+    """窗口和桌面快捷方式用的图标。Windows 缩放 100% 到 200% 时要的大小都有，不用它自己去缩，缩出来是糊的。"""
     images = [png(n, look) for n in sizes]
     head, at = struct.pack("<HHH", 0, 1, len(images)), 6 + 16 * len(images)
     for n, image in zip(sizes, images):
@@ -147,7 +202,7 @@ def ico(sizes: tuple[int, ...] = (32, 64, 256), look: str = DEFAULT) -> bytes:
     return head + b"".join(images)
 
 
-def icns() -> bytes:
+def icns(look: str = DEFAULT) -> bytes:
     """macOS 的图标格式，里面放的也是 PNG。"""
-    body = b"".join(kind + struct.pack(">I", len(image) + 8) + image for kind, image in ((b"ic07", png(128)), (b"ic08", png(256))))
+    body = b"".join(kind + struct.pack(">I", len(image) + 8) + image for kind, image in ((b"ic07", png(128, look)), (b"ic08", png(256, look))))
     return b"icns" + struct.pack(">I", len(body) + 8) + body

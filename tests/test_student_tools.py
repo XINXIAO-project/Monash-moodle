@@ -453,6 +453,30 @@ def test_bundled_google_app_is_a_desktop_client_if_present():
     assert config["installed"]["client_id"].endswith(".apps.googleusercontent.com")
 
 
+@pytest.mark.parametrize("pages", ["0", "-2"])
+def test_invalid_gmail_page_count_is_rejected_before_creating_a_mirror(monkeypatch, pages):
+    monkeypatch.setattr(gmail, "Store", lambda: pytest.fail("不应创建本地副本"))
+    args = cli.build_parser().parse_args(["gmail", "sync", "--query", "newer_than:2d", "--pages", pages])
+    with pytest.raises(ValueError, match="--pages"):
+        args.fn(args)
+
+
+def test_gmail_stops_at_page_limit_with_more_pending(monkeypatch, capsys, tmp_path):
+    store = gmail.Store(tmp_path / "gmail.db")
+    monkeypatch.setattr(gmail, "open_store", lambda: store)
+    calls = []
+
+    def sync(client, st, *, query, page_limit):
+        calls.append(page_limit)
+        assert len(calls) <= 1
+        return {"status": "more_pending", "processed": 10, "cached_messages": 10}
+
+    monkeypatch.setattr(gmail, "sync", sync)
+    args = cli.build_parser().parse_args(["gmail", "sync", "--pages", "1"])
+    assert args.fn(args) == 0
+    assert calls == [1] and "还有没下载完的邮件" in capsys.readouterr().err
+
+
 def test_gmail_sync_prints_progress_page_by_page(monkeypatch, capsys, tmp_path):
     store = gmail.Store(tmp_path / "gmail.db")
     monkeypatch.setattr(gmail, "open_store", lambda: store)

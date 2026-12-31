@@ -31,7 +31,7 @@ def _home(tmp_path):
 def test_move_to_another_drive_and_point_there(tmp_path):
     default = _home(tmp_path)
     pointer = default / "location.json"
-    target = tmp_path / "D" / "Woban"
+    target = tmp_path / "D" / "Anban"
     d = LOC.move(default, target, location_file=pointer, default=default, log=lambda *_: None)
     assert d["entries"] == 3
     assert (target / "files" / "FIT1043" / "a.pdf").read_bytes() == b"%PDF"
@@ -44,7 +44,7 @@ def test_move_to_another_drive_and_point_there(tmp_path):
 def test_move_back_to_default_removes_the_pointer(tmp_path):
     default = _home(tmp_path)
     pointer = default / "location.json"
-    target = tmp_path / "D" / "Woban"
+    target = tmp_path / "D" / "Anban"
     LOC.move(default, target, location_file=pointer, default=default, log=lambda *_: None)
     LOC.move(target, default, location_file=pointer, default=default, log=lambda *_: None)
     assert not pointer.exists() and (default / "data" / "moodle.db").exists()
@@ -82,7 +82,7 @@ def test_recommends_another_drive_when_c_is_nearly_full():
 
 
 def test_ask_accepts_a_number_a_path_or_enter(tmp_path, monkeypatch):
-    other = tmp_path / "D" / "Woban"
+    other = tmp_path / "D" / "Anban"
     monkeypatch.setattr(LOC, "candidates", lambda: [
         {"path": paths.DEFAULT_HOME, "free": 1, "default": True}, {"path": other, "free": 99 * 2 ** 30, "default": False}])
     quiet = lambda *_: None  # noqa: E731
@@ -103,7 +103,7 @@ def test_cli_move_holds_the_sync_lock_and_cleans_it_up(monkeypatch, tmp_path, is
     monkeypatch.setattr(paths, "LOCATION_FILE", default / "location.json")
     monkeypatch.setattr(cli, "HOME", home)
     monkeypatch.setattr(jobs, "LOCK_FILE", home / "sync.lock")
-    real, target = LOC.move, tmp_path / "D" / "Woban"
+    real, target = LOC.move, tmp_path / "D" / "Anban"
 
     def move(*args, **kw):
         assert not jobs._lock()                      # 搬的时候后台同步插不进来
@@ -128,7 +128,7 @@ def test_search_results_still_open_after_a_move(tmp_path, pages, monkeypatch):
     from woban import content_index as CI
     from woban.moodlelib import db_connect
     default = tmp_path / "AppData" / "woban"
-    pointer, target = default / "location.json", tmp_path / "D" / "Woban"
+    pointer, target = default / "location.json", tmp_path / "D" / "Anban"
     note = default / "files" / "FIT1043 Data" / "week1.md"
     note.parent.mkdir(parents=True)
     note.write_text("gradient descent " * 20)

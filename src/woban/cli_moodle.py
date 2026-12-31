@@ -41,9 +41,9 @@ def cmd_m_overview(args):
 
 def cmd_m_calendar(args):
     from . import cli
-    url = cli.F.calendar_url(cli.MoodleClient(), refresh=args.refresh) \
-        if args.refresh or not cli.F.load_calendar_url() \
-        else cli.F.load_calendar_url()
+    url = None if args.refresh else cli.F.load_calendar_url()
+    if not url:
+        url = cli.F.calendar_url(cli.MoodleClient(), refresh=args.refresh)
     shown = url if args.show else cli.F.mask_calendar_url(url)
     if want_json(args):
         return emit_json({"url": shown})
@@ -190,13 +190,13 @@ def cmd_m_messages(args):
         for m in data["messages"]:
             print(f"{local_time(m['time'])}  {m['from']}：{m['text']}")
         return
-    data = cli.F.conversations(client, args.limit)
+    conversations = cli.F.conversations(client, args.limit)
     if want_json(args):
-        return emit_json(data)
+        return emit_json(conversations)
     rows = [{**c, "flag": f"● {c['unread']}" if c["unread"] else "",
              "when": local_time((c["last"] or {}).get("time")),
              "preview": (f"{c['last']['from']}：{c['last']['text']}" if c["last"] else "").replace("\n", " ")}
-            for c in data]
+            for c in conversations]
     table(rows, [("id", "id", 8), ("flag", "未读", 5), ("name", "对话", 24), ("when", "最后一条", 16),
                  ("preview", "内容", 60)])
 

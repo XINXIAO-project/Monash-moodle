@@ -38,7 +38,7 @@ def progress(rows: list[dict], course: str) -> dict:
 
 
 def quiz(rows: list[dict], course: str) -> dict:
-    questions = []
+    questions: list[dict] = []
     for lesson in rows:
         for section in lesson["quizzes"]:
             for question in section["questions"]:

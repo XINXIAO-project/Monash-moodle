@@ -48,11 +48,8 @@ def course_folder(code: str | None, course_id: int) -> str:
 def module_folders(modules: list[dict], lessons: list[dict]) -> dict:
     """module_id -> “03 Week 3 - Editor-Modern IDE”。编号按模块里第一节 lesson 在 Ed 上的位置排，
     这样 Week 10 不会排到 Week 2 前面；不属于任何模块的放在最后的 “Other”。"""
-    first: dict = {}
-    for pos, l in enumerate(lessons):
-        first.setdefault(l.get("module_id"), pos)
     names = {m["id"]: m.get("name") for m in modules}
-    order = sorted((mid for mid in first if mid in names), key=first.get)
+    order = dict.fromkeys(mid for lesson in lessons if (mid := lesson.get("module_id")) is not None and mid in names)
     out = {mid: f"{n:02d} {_label(names[mid], f'Module {n}')}" for n, mid in enumerate(order, 1)}
     out[None] = f"{len(order) + 1:02d} Other"
     return out
@@ -241,7 +238,9 @@ def fetch_lesson_files(client: EdClient, lesson_id: int, slides: list[dict] | No
 
 
 def _slide_raw(slide: dict) -> str:
-    data = slide.get("data") if isinstance(slide.get("data"), dict) else {}
+    data = slide.get("data")
+    if not isinstance(data, dict):
+        data = {}
     raw = slide.get("content") or slide.get("passage") or data.get("content") or data.get("passage") or ""
     return raw if isinstance(raw, str) else ""
 
@@ -472,8 +471,7 @@ def localize_images(conn, text: str, cdir: str, md_dir: Path, log=print) -> str:
             path = FILES_DIR / row[0]
         else:
             tmp = FILES_DIR / cdir / "assets" / (hashlib.sha256(url.encode()).hexdigest() + ".download")
-            errors = []
-            if not download_pdf(url, tmp, errors.append, max_bytes=ATTACHMENT_MAX):
+            if not download_pdf(url, tmp, lambda _: None, max_bytes=ATTACHMENT_MAX):
                 conn.execute("INSERT OR REPLACE INTO ed_assets VALUES (?,NULL,NULL,?,?)",
                              (url, "图片下载失败或超过 200 MB", now_iso()))
                 return match[0]

@@ -109,6 +109,8 @@ def test_moods_and_time_left():
     assert A.mood({"due": [due(70)]}, NOON) == "alert" and A.mood({"possibly_missing": [{}]}, NOON) == "alert"
     assert [A.left(s, "en") for s in (90, 2.9 * H, 47 * H, 50 * H)] == ["1 min", "2 h", "47 h", "2 days"]
     assert set(A.WORDS["zh"]) == set(A.WORDS["en"]) and set(pet.TEXT["zh"]) == set(pet.TEXT["en"])
+    assert set(pet.SIZE_LABELS) == set(pet.TEXT)
+    assert all(len(labels) == len(pet.SIZES) for labels in pet.SIZE_LABELS.values())
     assert pet.when(NOON + 24 * H, NOON, "zh") == "明天 12:00" and pet.when(NOON + 72 * H, NOON, "en") == "17 Sep 12:00"
 
 
@@ -155,6 +157,28 @@ def window(monkeypatch):
     except Exception:  # noqa: BLE001
         pass
     pet.STATE_FILE.unlink(missing_ok=True)
+
+
+def test_window_releases_images_and_menu_variables_before_tk_goes_away(window, monkeypatch):
+    import weakref
+    p = window
+    monkeypatch.setattr(p.tk.Menu, "tk_popup", lambda *args: None)
+    p.menu(types.SimpleNamespace(x_root=210, y_root=410))
+    variables = [weakref.ref(var) for var in [*p.vars, p.size_var]]
+    p.draw()
+    images = [weakref.ref(image) for image in p.images.values()]
+    assert images and p.label.image is not None
+    p.root.destroy()
+    assert all(ref() is None for ref in images)
+    assert all(ref() is None for ref in variables)
+
+
+def test_opening_the_menu_again_releases_the_previous_one(window, monkeypatch):
+    p = window
+    monkeypatch.setattr(p.tk.Menu, "tk_popup", lambda *args: None)
+    for _ in range(4):
+        p.menu(types.SimpleNamespace(x_root=210, y_root=410))
+    assert len([item for item in p.root.winfo_children() if isinstance(item, p.tk.Menu)]) == 1
 
 
 def test_window_start_is_retried(monkeypatch):
@@ -491,6 +515,21 @@ def test_the_card_follows_what_was_seen_in_the_window(window, monkeypatch):
     assert pet.load_state()["read"] == p.state["read"] and len(p.state["read"]) == 2           # 已经存好，重开也记得
 
 
+def test_an_expired_sign_in_is_said_again_after_the_pet_was_reopened(window):
+    """登录好了，存着的“请登录”也要划掉。不然重开以后它以为已经提醒过了，再过期就不出声。"""
+    p, out = window, {"due": [], "notes": ["Moodle 会话失效"]}
+
+    def look(data):
+        p.close("bubble")
+        p.inbox.put(data)
+        p.receive()
+        return "login" in pet.load_state()["seen"], p.bubble is not None
+    assert look(out) == (True, True) and look(out) == (True, False)                            # 一次过期只说一次
+    assert look({"due": []}) == (False, False)
+    p.state = pet.load_state()                                                                 # 关掉再打开
+    assert look(out) == (True, True)
+
+
 def test_the_pet_makes_sure_before_chasing_a_draft(window, monkeypatch):
     import webbrowser
     p, checks, opened = window, [], []
@@ -623,7 +662,7 @@ def test_first_run_asks_for_a_name_and_opens_the_guide_once(window, monkeypatch)
     assert opened == ["/setup"] and pet.load_state()["welcomed"]
     p.go("/search")
     assert opened == ["/setup", "/setup"]                                             # 别的页面都还是空的
-    assert not any("Woban" in t for t in _texts(p.root))                              # 不替用户取名
+    assert not any("Anban" in t for t in _texts(p.root))                              # 不替用户取名
 
 
 def test_someone_who_already_synced_is_asked_for_a_name_once(window, monkeypatch):
@@ -927,6 +966,17 @@ def test_the_new_version_says_hello_once(window):
     p.root.after_cancel(p.jobs.pop("updated"))
     p.note_version()
     assert "updated" not in p.jobs
+
+
+def test_the_update_says_that_the_name_changed(window, monkeypatch):
+    p, said = window, []
+    monkeypatch.setattr(pet, "__version__", "1.2.0")
+    monkeypatch.setattr(p, "later", lambda name, ms, fn: fn())
+    monkeypatch.setattr(p, "say", lambda item: said.append(item["title"]))
+    for before in ("1.0.0", "1.0.6"):                                                 # 1.0.6 起叫安伴，从更早的版本来的才要说
+        p.state["version"] = before
+        p.note_version()
+    assert said == ["Updated: Woban is now Anban", "Updated to 1.2.0"]
 
 
 def test_the_old_pet_starts_the_new_one_after_letting_go(monkeypatch):

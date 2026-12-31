@@ -18,8 +18,8 @@ from .paths import DATA_DIR
 LOG = DATA_DIR / "errors.log"
 LIMIT = 200_000                   # 字节，写满了只留后一半
 MARK = "== "
-WORDS = {"zh": "窝伴没能打开。双击安装文件重新装一次多半就好，数据都会留着。\n还不行的话，把这个文件发到 GitHub 的 Issues：\n{path}",
-         "en": "Woban could not open. Running the installer again usually fixes it and keeps your data.\nIf not, please attach this file to an issue on GitHub:\n{path}"}
+WORDS = {"zh": "安伴没能打开。双击安装文件重新装一次多半就好，数据都会留着。\n还不行的话，把这个文件发到 GitHub 的 Issues：\n{path}",
+         "en": "Anban could not open. Running the installer again usually fixes it and keeps your data.\nIf not, please attach this file to an issue on GitHub:\n{path}"}
 _seen: set[tuple] = set()
 
 
@@ -39,7 +39,7 @@ def note(kind: type[BaseException], value: BaseException | None, trace: Tracebac
         if LOG.exists() and LOG.stat().st_size > LIMIT:
             LOG.write_bytes(LOG.read_bytes()[-LIMIT // 2:])
         with LOG.open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"{MARK}{time.strftime('%Y-%m-%d %H:%M:%S')} Woban {__version__} {sys.platform} {' '.join(sys.argv[1:2])}\n{text}\n")
+            f.write(f"{MARK}{time.strftime('%Y-%m-%d %H:%M:%S')} Anban {__version__} {sys.platform} {' '.join(sys.argv[1:2])}\n{text}\n")
     except Exception:  # noqa: BLE001, S110  记不下来（磁盘满了、没有权限）就算了，不能再出一次错
         pass
 
@@ -70,11 +70,11 @@ def tell(lang: str) -> None:
     try:
         if sys.platform == "win32":
             import ctypes
-            getattr(ctypes, "windll").user32.MessageBoxW(None, words, "窝伴 Woban", 0x10 | 0x10000)          # 红叉图标，放到最前面
+            getattr(ctypes, "windll").user32.MessageBoxW(None, words, "安伴 Anban", 0x10 | 0x10000)          # 红叉图标，放到最前面
         elif sys.platform == "darwin":
             script = "on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv)\nend run"
-            subprocess.run(["osascript", "-e", script, "窝伴 Woban", words], timeout=600, capture_output=True)
+            subprocess.run(["osascript", "-e", script, "安伴 Anban", words], timeout=600, capture_output=True)
         else:
-            subprocess.run(["notify-send", "--expire-time=0", "窝伴 Woban", words], timeout=60, capture_output=True)
+            subprocess.run(["notify-send", "--expire-time=0", "安伴 Anban", words], timeout=60, capture_output=True)
     except Exception:  # noqa: BLE001, S110
         pass

@@ -2,6 +2,7 @@
 import os
 import tempfile
 import socket
+from pathlib import Path
 
 import pytest
 
@@ -14,6 +15,16 @@ os.environ.pop("ED_TOKEN", None)
 for key in ("ONTRACK_BASE_URL", "ONTRACK_USERNAME", "ONTRACK_AUTH_TOKEN"):
     os.environ.pop(key, None)
 os.environ["WOBAN_NO_UPDATE_CHECK"] = "1"   # 测试不联网查新版本；update_check 的测试自己打开
+
+
+@pytest.fixture(scope="session")
+def project_metadata():
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib  # Python 3.10 上 pytest 自带这个依赖
+    with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as f:
+        return tomllib.load(f)["project"]
 
 
 @pytest.fixture(autouse=True)
@@ -41,10 +52,12 @@ def pages(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_autostart(monkeypatch, tmp_path):
-    """测试不能动这台电脑真正的开机启动项。"""
-    from woban import startup
+    """测试不能动这台电脑真正的开机启动项，桌面上、任务栏上的图标也不行。"""
+    from woban import shortcut, startup
     monkeypatch.setattr(startup, "SWITCHES", r"Software\woban-test")
     monkeypatch.setattr(startup, "_folder", lambda: tmp_path / "startup")
+    monkeypatch.setattr(shortcut, "_around", lambda: [])
+    monkeypatch.setattr(shortcut, "rename", lambda: None)
 
 
 KEPT: list = []

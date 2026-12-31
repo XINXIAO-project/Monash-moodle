@@ -16,11 +16,12 @@ import sqlite3
 import string
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from . import paths
 from .local_state import atomic_write
 
-FOLDER_NAME = "Woban"
+FOLDER_NAME = "Anban"
 LOW_SPACE = 5 * 1024 ** 3        # 剩余不到 5 GB 就建议换个盘
 
 
@@ -35,12 +36,18 @@ def free_bytes(path: Path) -> int | None:
         return None
 
 
-def candidates() -> list[dict]:
-    """可选的位置：系统默认目录，Windows 上再加每个别的盘的 X:\\Woban。剩余空间多的排前面（默认目录永远第一个）。"""
-    out = [{"path": paths.DEFAULT_HOME, "free": free_bytes(paths.DEFAULT_HOME), "default": True}]
+class Candidate(TypedDict):
+    path: Path
+    free: int | None
+    default: bool
+
+
+def candidates() -> list[Candidate]:
+    """可选的位置：系统默认目录，Windows 上再加每个别的盘的 X:\\Anban。剩余空间多的排前面（默认目录永远第一个）。"""
+    out: list[Candidate] = [{"path": paths.DEFAULT_HOME, "free": free_bytes(paths.DEFAULT_HOME), "default": True}]
     if os.name == "nt":
         system = (os.environ.get("SystemDrive") or "C:").upper().rstrip("\\")
-        drives = []
+        drives: list[Candidate] = []
         for letter in string.ascii_uppercase:
             root = Path(f"{letter}:\\")
             if f"{letter}:" == system or not root.exists():
@@ -48,11 +55,11 @@ def candidates() -> list[dict]:
             free = free_bytes(root)
             if free:
                 drives.append({"path": root / FOLDER_NAME, "free": free, "default": False})
-        out += sorted(drives, key=lambda d: -d["free"])
+        out.extend(sorted(drives, key=lambda d: d["free"] or 0, reverse=True))
     return out
 
 
-def recommended(cands: list[dict]) -> int:
+def recommended(cands: list[Candidate]) -> int:
     """推荐哪一个（下标）：默认目录空间够就默认目录，否则剩余空间最多的别的盘。"""
     if (cands[0]["free"] or 0) >= LOW_SPACE or len(cands) == 1:
         return 0
@@ -107,7 +114,7 @@ def move(src: Path, target: Path, *, location_file: Path | None = None, default:
     default = default or paths.DEFAULT_HOME
     src, target = Path(src), Path(target).expanduser()
     if not target.is_absolute():
-        raise MoveError("新位置要写完整路径，比如 D:\\Woban")
+        raise MoveError("新位置要写完整路径，比如 D:\\Anban")
     if src.exists() and target.resolve() == src.resolve():
         raise MoveError(f"数据已经在 {src} 了")
     if _inside(target, src):
@@ -206,7 +213,7 @@ def ask(input_fn=input, print_fn=print) -> Path | None:
         else:
             choice = Path(ans).expanduser()
             if not choice.is_absolute():
-                print_fn("要写完整路径，比如 D:\\Woban")
+                print_fn("要写完整路径，比如 D:\\Anban")
                 continue
         return None if Path(choice).resolve() == paths.DEFAULT_HOME.resolve() else Path(choice)
 

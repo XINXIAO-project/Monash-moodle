@@ -1,11 +1,11 @@
 ---
 name: woban
-description: Read a Monash student's own Moodle and Ed Discussion through Woban (the `monash` CLI or its MCP tools) - this week's to-dos, deadlines, possibly missed assignments, grades and feedback, announcements, Ed posts and replies, Ed lessons, and full-text search over course files and lecture transcripts with page numbers or timestamps. Use when the student asks about their Monash units, assignments, due dates, course materials or Ed. Read-only - it never submits work, answers quizzes or posts.
+description: Read a Monash student's own Moodle and Ed Discussion through Anban (the `monash` CLI or its MCP tools) - this week's to-dos, deadlines, possibly missed assignments, grades and feedback, announcements, Ed posts and replies, Ed lessons, and full-text search over course files and lecture transcripts with page numbers or timestamps. Use when the student asks about their Monash units, assignments, due dates, course materials or Ed. Read-only - it never submits work, answers quizzes or posts.
 ---
 
-# Woban
+# Anban
 
-Woban keeps a local copy of the student's Moodle and Ed and answers questions from it. Source and docs: https://github.com/XINXIAO-project/Monash-moodle.
+Anban keeps a local copy of the student's Moodle and Ed and answers questions from it. Source and docs: https://github.com/XINXIAO-project/Monash-moodle.
 
 ## Which way to call it
 
@@ -46,7 +46,7 @@ Talk to the student in the language they use with you. Command output is in Chin
 
 The Gmail, attendance and OnTrack rows only work if the student set them up; `monash help` lists them once they are on. If not, the command says what to install or log in to: pass that on and stop. School mail lives in this tool, so for "my email" questions prefer it over a general Gmail connector unless the student means another mailbox. Attendance codes from `monash attendance codes` are candidates found in course posts and mail: show where each came from and let the student check. OnTrack write commands (`set`, `submit`, `chat-send`, and reading a single task's chat history which marks comments read on the server) require `--confirm` after showing the preview to the student; never pass `--confirm` without explicit confirmation.
 
-`monash grep` searches slides, PDFs, course web pages, Ed lessons and lecture transcripts (`.transcript.md`, with timestamps). Each hit has a file path under the student's Woban folder. Read that file to quote the original. No hit can mean the data is not synced yet: suggest `monash sync`. `monash help` lists every feature with an example question.
+`monash grep` searches slides, PDFs, course web pages, Ed lessons and lecture transcripts (`.transcript.md`, with timestamps). Each hit has a file path under the student's Anban folder. Read that file to quote the original. No hit can mean the data is not synced yet: suggest `monash sync`. `monash help` lists every feature with an example question.
 
 ## Questions about an assignment
 
@@ -62,10 +62,10 @@ Help the student understand the requirements. The work they hand in has to be th
 ## Things only the student does
 
 - **Logging in.** Exit code 2 means a login is needed. Moodle: ask the student to run `monash login` (it opens a browser window for Okta and MFA). Ed: `monash login ed` in their own terminal. Never ask for, accept or repeat an Ed token, password or MFA code. If the student pastes a token into the chat, tell them to delete it at https://edstem.org/au/settings/api-tokens and make a new one.
-- **Submitting, quizzes and posting.** Woban cannot do these, and you should not try through other means. They do it on the website.
+- **Submitting, quizzes and posting.** Anban cannot do these, and you should not try through other means. They do it on the website.
 - **Changing the mailbox.** `monash gmail draft`, `send-draft` and `labels` only preview by default. Show the student the whole preview. Add `--confirm` only after they confirm that exact action, and never retry a write that failed without checking the mailbox first. Attendance check-in is only done through the MCP tools, after the student says they actually attended and confirms the preview.
 - **Gmail and attendance logins.** `monash gmail login` and `monash attendance login` open a browser for the student. Never read or print the OAuth client JSON or token files.
-- **Setup and settings.** Do not run `monash setup`, `monash courses`, `monash config` or `monash uninstall` yourself; they are interactive or change the student's setup. Never print anything from the `secrets` folder in the Woban data folder.
+- **Setup and settings.** Do not run `monash setup`, `monash courses`, `monash config` or `monash uninstall` yourself; they are interactive or change the student's setup. Never print anything from the `secrets` folder in the Anban data folder.
 
 ## Exit codes
 

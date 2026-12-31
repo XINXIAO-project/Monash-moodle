@@ -29,10 +29,11 @@ class Renderer:
 
     def __init__(self, executable: str):
         self.executable = executable
-        self.temp = None
-        self.cdp = self.proc = None
+        self.temp: str | None = None
+        self.cdp: CDP | PipeCDP | None = None
+        self.proc: subprocess.Popen[bytes] | None = None
 
-    def __enter__(self):
+    def __enter__(self) -> Renderer:
         self.temp = tempfile.mkdtemp(prefix="monash-pdf-")
         self.root = Path(self.temp)
         flags = [self.executable, f"--user-data-dir={self.root / 'profile'}", "--headless=new",
@@ -49,7 +50,7 @@ class Renderer:
                 self.proc = self.cdp.proc
                 self.cdp.call("Browser.getVersion", timeout=30)
             else:
-                self._start_windows(flags)
+                self.cdp = self._start_windows(flags)
             target = self.cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
             self.session = self.cdp.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
             self.call("Page.enable")
@@ -62,7 +63,7 @@ class Renderer:
             self.close()
             raise
 
-    def _start_windows(self, flags: list[str]) -> None:
+    def _start_windows(self, flags: list[str]) -> CDP:
         # Chrome may exit or never expose its debugging port on the first
         # cold start. Retry once with a fresh profile; never reuse a stale port.
         for attempt in range(2):
@@ -79,8 +80,7 @@ class Renderer:
                         port = int(lines[0])
                         if not 1 <= port <= 65535 or not lines[1].startswith("/devtools/browser/"):
                             raise ValueError("invalid browser endpoint")
-                        self.cdp = CDP(f"ws://127.0.0.1:{port}{lines[1]}")
-                        return
+                        return CDP(f"ws://127.0.0.1:{port}{lines[1]}")
                 except (OSError, ValueError):
                     # The file can exist before both lines are fully written,
                     # or before the WebSocket listener accepts connections.
@@ -97,9 +97,13 @@ class Renderer:
         raise RuntimeError("PDF 浏览器两次都没能启动（请检查 Chrome / Edge 是否可运行，或用 --format md）")
 
     def call(self, method: str, params: dict | None = None, timeout: float = 30) -> dict:
+        if self.cdp is None:
+            raise RuntimeError("PDF 浏览器尚未启动或已经关闭")
         return self.cdp.call(method, params, timeout=timeout, session_id=self.session)
 
     def render(self, html: str) -> bytes:
+        if self.cdp is None:
+            raise RuntimeError("PDF 浏览器尚未启动或已经关闭")
         page = self.root / "page.html"
         page.write_text(html, encoding="utf-8")
         # 每页换 URL，避免重复导航时读到上一页的 readyState。
@@ -126,15 +130,18 @@ class Renderer:
             raise RuntimeError("浏览器没有生成有效 PDF")
         return data
 
-    def close(self):
+    def close(self) -> None:
+        if self.temp is None:
+            return
+        cdp, self.cdp = self.cdp, None
         try:
-            if self.cdp:
+            if cdp is not None:
                 try:
-                    self.cdp.call("Browser.close", timeout=3)
+                    cdp.call("Browser.close", timeout=3)
                 except (OSError, RuntimeError, TimeoutError):
                     pass
                 finally:
-                    self.cdp.close()
+                    cdp.close()
         finally:
             try:
                 if self.proc:

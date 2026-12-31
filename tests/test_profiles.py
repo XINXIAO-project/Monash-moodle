@@ -241,6 +241,33 @@ def test_profile_remove_confirmation_lists_paths_and_can_cancel(profiles,monkeyp
     assert snapshot(profiles)==before
 
 
+@pytest.mark.parametrize("all_data", [False, True])
+def test_profile_remove_rechecks_sessions_after_confirmation(profiles, monkeypatch, all_data):
+    alice = profiles / "profiles/alice"
+    before = snapshot(alice)
+
+    def confirm(_):
+        (alice / "pages-2").mkdir()
+        return "yes"
+
+    monkeypatch.setattr(G, "revoke_token", lambda _: pytest.fail("会话已变化，不能沿用之前的确认"))
+    with pytest.raises(ValueError, match="会话目录"):
+        P.remove_profile("alice", all_data=all_data, ask=confirm)
+    assert snapshot(alice) == before and (alice / "pages-2").is_dir()
+
+
+def test_profile_remove_keeps_active_session(profiles, monkeypatch):
+    from woban import site_window
+
+    alice = profiles / "profiles/alice"
+    before = snapshot(alice)
+    monkeypatch.setattr(site_window, "_running", lambda folder: folder == alice / "browser-profile")
+    monkeypatch.setattr(G, "revoke_token", lambda _: pytest.fail("登录窗口仍在使用"))
+    with pytest.raises(ValueError, match="窗口"):
+        P.remove_profile("alice", yes=True, all_data=True)
+    assert snapshot(alice) == before
+
+
 def test_profile_list_does_not_read_credentials(profiles,monkeypatch,capsys):
     real=Path.read_text
     def read(path,*a,**kw):
@@ -262,6 +289,47 @@ def test_remove_rejects_invalid_name_without_requests(profiles,monkeypatch,name)
     with pytest.raises(ValueError):
         P.remove_profile(name,yes=True)
     assert snapshot(profiles)==before
+
+
+@pytest.mark.parametrize("folder", ["profiles", "profiles/alice", "profiles/alice/secrets",
+                                    "profiles/alice/browser-profile", "profiles/alice/pages-7"])
+def test_profile_directory_links_are_excluded_before_confirmation(tmp_path, monkeypatch, folder):
+    home, other = tmp_path / "home", tmp_path / "other"
+    monkeypatch.setattr(paths, "PROFILE", None)
+    monkeypatch.setattr(paths, "HOME", home)
+    monkeypatch.setattr(paths, "SECRETS_DIR", home / "secrets")
+    link = home / folder
+    link.parent.mkdir(parents=True)
+    other.mkdir()
+    if folder == "profiles":
+        (other / "alice").mkdir()
+    (other / "moodle-cookie").write_text("synthetic", encoding="utf-8")
+    if sys.platform == "win32":
+        # 普通用户也能建目录联接，Path.is_symlink() 并不识别它。
+        import _winapi
+        _winapi.CreateJunction(str(other), str(link))
+    else:
+        link.symlink_to(other, target_is_directory=True)
+    try:
+        with pytest.raises(ValueError, match="符号链接|目录联接"):
+            P.remove_profile("alice", all_data=True, ask=lambda _: "n", log=lambda _: None)
+        rows = {row["name"]: row for row in P.list_profiles()}
+        if folder in ("profiles", "profiles/alice"):
+            assert "alice" not in rows
+        else:
+            assert not rows["alice"]["moodle"] and rows["alice"]["bytes"] == 0
+        result = child(tmp_path, ["--profile", "alice"])
+        assert result.returncode != 0 and "符号链接" in result.stderr
+        with monkeypatch.context() as m:
+            m.setattr(G, "revoke_token", lambda _: pytest.fail("不能撤销其他目录的授权"))
+            m.setattr("shutil.rmtree", lambda *a, **kw: pytest.fail("不能删除含有链接的账号目录"))
+            assert cli.delete_all_data(home, home / "secrets") is False
+        assert (other / "moodle-cookie").read_text(encoding="utf-8") == "synthetic"
+    finally:
+        if sys.platform == "win32":
+            link.rmdir()
+        else:
+            link.unlink()
 
 
 def test_profile_remove_rejects_symlink_to_default(profiles,monkeypatch):

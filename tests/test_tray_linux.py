@@ -112,7 +112,7 @@ def test_a_desktop_without_a_panel_for_icons(make):
     tray, said = make(bus, lambda: here[0])
     assert not tray.shown                                                               # 藏起来就找不到了，所以不让藏
     here[0] = True
-    assert tray.shown and tray.place == "apps"                                          # 应用列表里有窝伴
+    assert tray.shown and tray.place == "apps"                                          # 应用列表里有安伴
     bus.answer = lambda member: True
     bus.give(new_signal(DBusAddress("/org/freedesktop/DBus", interface="org.freedesktop.DBus"), "NameOwnerChanged", "sss",
                         ("org.kde.StatusNotifierWatcher", "", ":1.9")))

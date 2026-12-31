@@ -1,7 +1,7 @@
 """一键更新：下载 GitHub 上发布的版本，打成安装包，原地换掉装着的这一份。
 
   * 不用 `uv tool install --force`：Claude 正连着旧程序时，它会先删掉整个环境，再因为文件占用而失败，
-    程序就坏了（Windows 上实测过）。这里用 `uv pip install` 只换窝伴自己的文件，正在运行的 python.exe 不动。
+    程序就坏了（Windows 上实测过）。这里用 `uv pip install` 只换安伴自己的文件，正在运行的 python.exe 不动。
   * 要联网的都在前面：下载、打包、取依赖都成了才动手换。换之前留一份旧的，没装成或者新版本打不开就放回去。
   * 只装这个项目自己仓库里发布的版本，而且只在用户点了“更新”之后。
   * 仓库是私有的时候别人下载不到；这台电脑上的 git 有权限的话就用 git 取（见 update_check 开头）。
@@ -98,7 +98,7 @@ def _step_aside() -> list[tuple[Path, Path]]:
 
 
 def _program() -> list[Path]:
-    """装着的窝伴自己的文件：程序文件夹，和 uv 记它装了什么的那个。"""
+    """装着的安伴自己的文件：程序文件夹，和 uv 记它装了什么的那个。"""
     site = Path(__file__).parent.parent
     return [site / update_check.PACKAGE, *site.glob(f"{update_check.PACKAGE}-*.dist-info")]
 

@@ -124,6 +124,21 @@ def test_one_sign_in_brings_the_others_back(world):
     assert jobs.read_status()["okta_at"] == at
 
 
+def test_knowing_whether_okta_still_remembers_the_window(world):
+    """还认得的时候，别的几样可以在后台先换一份新的登录。碰过壁，或者过了 6 小时，就不用再试了。"""
+    assert B.okta_hours() is None                                                    # 从没登录过
+    world.pages = [HOME]
+    B.login_moodle(interactive=True, log=world.log.append)
+    assert 0 <= B.okta_hours() < 0.1
+    world.pages = [OKTA]
+    with pytest.raises(B.LoginFailed):
+        B.login_moodle(interactive=False, log=world.log.append)
+    assert B.okta_hours() is None
+    for hours, want in ((5.5, 5.5), (6.5, None)):
+        jobs.update_status({"okta_at": B.time.time() - hours * 3600, "okta_gone_at": B.time.time() - 7 * 3600})
+        assert B.okta_hours() == (want and pytest.approx(want, abs=0.01))
+
+
 def test_background_tries_take_turns(world, monkeypatch):
     held = file_lock(world.profile.parent / "login-profile.lock", timeout=0)
     held.__enter__()

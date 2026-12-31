@@ -12,9 +12,11 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 import urllib.parse
 
@@ -127,12 +129,30 @@ class CDP:
         self.ws.close()
 
 
+def browser_executable(command: str) -> str:
+    """macOS 上从应用包里的原路径启动 Chrome，避免软链接让辅助进程找不到主进程。"""
+    if sys.platform == "darwin":
+        path = command if os.path.dirname(command) else shutil.which(command)
+        if path:
+            resolved = os.path.realpath(path)
+            if ".app/Contents/MacOS/" in resolved:
+                return resolved
+    return command
+
+
 class PipeCDP:
     """--remote-debugging-pipe 上的 CDP：浏览器从 fd 3 读命令、往 fd 4 写回复，消息以 \\0 结尾。只用于 POSIX。"""
 
+    proc: subprocess.Popen[bytes]
+    _to_child: int
+    _from_child: int
+    _buf: bytes
+    _id: int
+
     def __init__(self, argv: list[str]):
-        to_child_r, self._to_child = os.pipe()        # 我们写 → 浏览器从 fd 3 读
-        self._from_child, from_child_w = os.pipe()    # 浏览器写 fd 4 → 我们读
+        if sys.platform == "win32":
+            raise OSError("Windows 上请使用本机端口连接浏览器")
+        argv = [browser_executable(argv[0]), *argv[1:]]
 
         def wire():                                    # 子进程里、exec 之前
             # 先挪到别的号上再 dup2：管道本身可能就是 fd 3/4，dup2(3, 3) 什么都不做，
@@ -143,16 +163,20 @@ class PipeCDP:
             os.set_inheritable(3, True)
             os.set_inheritable(4, True)
 
+        to_child_r, self._to_child = os.pipe()            # 我们写 → 浏览器从 fd 3 读
+        opened = [to_child_r, self._to_child]
         try:
+            self._from_child, from_child_w = os.pipe()    # 浏览器写 fd 4 → 我们读
+            opened.extend((self._from_child, from_child_w))
+            os.set_blocking(self._from_child, False)
             self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, preexec_fn=wire, close_fds=False)
         except BaseException:
-            for fd in (to_child_r, self._to_child, self._from_child, from_child_w):
+            for fd in opened:
                 os.close(fd)
             raise
         os.close(to_child_r)
         os.close(from_child_w)
-        os.set_blocking(self._from_child, False)
         self._buf = b""
         self._id = 0
 
@@ -191,7 +215,11 @@ class PipeCDP:
         raise TimeoutError(f"{method} 没有回应")
 
     def close(self) -> None:
-        for fd in (self._to_child, self._from_child):
+        if self._to_child < 0:
+            return
+        fds = self._to_child, self._from_child
+        self._to_child = self._from_child = -1            # 原来的号码可能已经给了另一个窗口
+        for fd in fds:
             try:
                 os.close(fd)
             except OSError:

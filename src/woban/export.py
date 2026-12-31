@@ -186,11 +186,11 @@ def plan_ed(p: Plan, conn: sqlite3.Connection) -> None:
         q = quiz_by_lesson.get(l["url"])
         if q:
             # Quiz.md 和正文页一样在 Ed Lessons/<模块>/<lesson>/ 下，图片在 Ed Lessons/assets/
-            md = edquery.quiz_markdown([q])
+            quiz_md = edquery.quiz_markdown([q])
             for url, name in assets.items():
-                if url in md:
-                    md = md.replace(f"]({url})", f"](../../assets/{name})")
-            p.add(f"{base}/{l['folder'][cut:]}/Quiz.md", md)
+                if url in quiz_md:
+                    quiz_md = quiz_md.replace(f"]({url})", f"](../../assets/{name})")
+            p.add(f"{base}/{l['folder'][cut:]}/Quiz.md", quiz_md)
     for m in ep["missing"]:
         p.missing.append({"where": f"Ed Lessons/{m['lesson']}", "title": m["title"], "url": m["url"],
                           "reason": m.get("reason") or "上次同步没下载到（下载失败或超过大小上限）"})
@@ -253,7 +253,7 @@ def plan(course: str, *, moodle_con: sqlite3.Connection | None, ed_conn: sqlite3
         plan_ed(p, ed_conn)
     if not p.entries:
         raise LookupError(f"{p.code} 没有可导出的资料。\n" + "\n".join(p.notes))
-    reasons = {}
+    reasons: dict[str, int] = {}
     for reason in p.google.values():
         if reason != "成功":
             reasons[reason] = reasons.get(reason, 0) + 1

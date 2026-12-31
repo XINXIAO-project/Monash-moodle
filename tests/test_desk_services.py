@@ -241,7 +241,7 @@ def test_asking_the_ai_app_never_puts_mail_in_the_link(window, joined, monkeypat
     assert "/do/ai-open" in b.get("/mail")[2]
     assert b.post("/do/ai-open", csrf=d.csrf)[0] == 204
     link = urllib.parse.unquote(opened[0])
-    assert opened[0].startswith("claude://claude.ai/new?q=Use%20Woban") and "newest 5 messages" in link and "Loan due" not in link and "example.edu" not in link
+    assert opened[0].startswith("claude://claude.ai/new?q=Use%20Anban") and "newest 5 messages" in link and "Loan due" not in link and "example.edu" not in link
 
     def gone(link):
         raise OSError(link)
@@ -452,6 +452,42 @@ def test_a_sign_in_elsewhere_brings_the_expired_ones_back(monkeypatch, tmp_path)
         assert not DS.due(name)                                                               # 本来就登录着的不用提前再取
 
 
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize("okta, days, hours, want", [
+    (None, 1, 9, []), (0.5, 1, 9, ["ontrack"]), (0.5, 6.5, 9, []), (5.5, 6.5, 5.5, ["attendance"]), (5.5, 1, 5.5, ["ontrack", "attendance"]),
+    (5.5, 6.5, 0.4, []), (6.5, 1, 6.5, [])])
+def test_sign_ins_are_renewed_while_okta_can_still_help(monkeypatch, tmp_path, works, okta, days, hours, want):
+    """用户 okta 小时以前登录过，OnTrack 的登录还剩 days 天，考勤是 hours 小时以前登录的。等到过期再换，多半就要用户本人来了。"""
+    now, renewed = time.time(), []
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    monkeypatch.setattr(attendance_auto, "SESSION_FILE", tmp_path / "lifetime.json")
+    monkeypatch.setattr(attendance_auto, "due", lambda *a: False)
+    monkeypatch.setattr(DS, "connected", lambda name: True)
+    jobs.update_status({"okta_at": now - okta * 3600} if okta else {})
+    attendance_auto._save({"login_at": now - hours * 3600})
+    monkeypatch.setattr(ontrack, "load_stored_session", lambda *a: {"refresh_cookies": [{"name": "refresh_token", "value": "made up", "expires": now + days * 86400}]})
+
+    def renew(name, error):
+        def go(**k):
+            renewed.append(name)
+            if not works:
+                raise error
+        return go
+    monkeypatch.setattr(ontrack, "sync", lambda: None)
+    monkeypatch.setattr(ontrack, "renew", renew("ontrack", ontrack.OnTrackAuthError("Okta wants a person")))
+    monkeypatch.setattr(attendance, "sync", lambda days: None)
+    monkeypatch.setattr(attendance_session, "renew", renew("attendance", browser_login.LoginBusy("someone is signing in")))
+    assert DS.due("attendance") is ("attendance" in want)
+    for name in ("ontrack", "attendance"):
+        DS.refresh(name)
+        assert DS.problem(name) == "" and not DS.due(name)                                    # 没换成也不算过期，原来那份还能用；也不会马上又来一遍
+    assert renewed == want
+    paths.save_settings({"auto_relogin": False})                                              # 用户不要自动登录
+    for name in ("ontrack", "attendance"):
+        DS.refresh(name)
+    assert renewed == want
+
+
 def test_connecting_says_what_went_wrong(window, monkeypatch):  # noqa: F811
     d, b = window
     monkeypatch.setattr(browser_login, "find_browser", lambda: None)
@@ -539,6 +575,21 @@ def test_an_expired_sign_in_is_told_apart_from_no_network(joined, monkeypatch):
     DS.refresh("ontrack")
     DS.refresh("mail")
     assert [DS.problem(n) for n in DS.SERVICES] == ["out", "offline", "out"]
+
+
+def test_a_holiday_is_no_reason_to_sign_in_again(joined):
+    """放假没有课，考勤的登录过期了也不催。一周没读到了还是要说，不然开学了也不知道。"""
+    def asked(days_ago, *records):
+        at = (datetime.now(attendance.TZ) - timedelta(days=days_ago)).isoformat()
+        attendance.CACHE_FILE.write_text(json.dumps({"last_success": at, "scanned_dates": [], "records": records}))
+        return DS.add({})["services"]["out"] == ["attendance"]
+    assert not asked(8)                                                                       # 还登录着
+    DS.note("attendance", "out")
+    assert [asked(3), asked(8)] == [False, True]
+    assert [asked(3, klass(1, n)) for n in (-20, -2, 2)] == [False, True, True]
+    attendance.CACHE_FILE.write_text("broken")
+    assert DS.add({})["services"]["out"] == ["attendance"]
+    assert DS.problem("attendance") == "out"                                                  # 设置和考勤那一页照实说
 
 
 def test_mail_is_only_ever_in_memory(joined, monkeypatch, capsysbinary):

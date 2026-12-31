@@ -390,10 +390,17 @@ def test_windows_renderer_uses_temporary_profile_and_loopback_port(fake_cdp, mon
         return cls(argv).proc
     monkeypatch.setattr(pdfrender.subprocess, 'Popen', launch)
     monkeypatch.setattr(pdfrender, 'CDP', lambda url: cls([url]))
-    with pdfrender.Renderer('fake') as renderer:
+    renderer = pdfrender.Renderer('fake')
+    with pytest.raises(RuntimeError, match="尚未启动"):
+        renderer.render('before startup')
+    with renderer:
         root = renderer.root
         assert renderer.render('<html>Windows</html>').startswith(b'%PDF')
     assert not root.exists()
+    renderer.close()
+    assert fake_cdp.count(('closed',)) == 1
+    with pytest.raises(RuntimeError, match="已经关闭"):
+        renderer.call('Page.enable')
     argv = fake_cdp[0][1]
     assert '--remote-debugging-port=0' in argv and '--remote-debugging-address=127.0.0.1' in argv
     assert str(paths.BROWSER_PROFILE) not in ' '.join(argv)

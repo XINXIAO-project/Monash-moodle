@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from woban import cli, semester
 
 
@@ -47,17 +49,56 @@ def test_private_ics_deduplicates_and_skips_unverified_dates(tmp_path, monkeypat
     assert path == tmp_path / "semester.ics"
     assert path.exists()
     assert path.read_text(encoding="utf-8").count("BEGIN:VEVENT") == 1
+    assert b"\r\r\n" not in path.read_bytes() and path.read_bytes().endswith(b"END:VCALENDAR\r\n")
 
 
 def test_ics_does_not_follow_symlink(tmp_path, monkeypatch):
     monkeypatch.setattr(semester, "HOME", tmp_path)
     target = tmp_path / "external.ics"
     target.write_text("not changed", encoding="utf-8")
-    (tmp_path / "semester.ics").symlink_to(target)
-    import pytest
+    try:
+        (tmp_path / "semester.ics").symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        pytest.skip("Windows 未授予创建符号链接的权限")
     with pytest.raises(ValueError):
         semester.write_calendar({"deadlines": []})
     assert target.read_text() == "not changed"
+
+
+def test_ics_refuses_a_link_before_opening_it(tmp_path, monkeypatch):
+    # 没有创建符号链接权限的机器也检查这个分支。
+    target = tmp_path / "semester.ics"
+    target.write_bytes(b"original")
+    monkeypatch.setattr(type(target), "is_symlink", lambda path: path == target)
+    with pytest.raises(ValueError, match="符号链接"):
+        semester.write_calendar({}, target)
+    assert target.read_bytes() == b"original"
+
+
+def test_ics_failed_generation_preserves_previous_calendar(tmp_path, monkeypatch):
+    target = tmp_path / "semester.ics"
+    target.write_bytes(b"original")
+
+    def fail(data):
+        raise ValueError("failed to render")
+
+    monkeypatch.setattr(semester, "calendar_ics", fail)
+    with pytest.raises(ValueError, match="failed to render"):
+        semester.write_calendar({}, target)
+    assert target.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_ics_replaces_only_its_own_file(tmp_path):
+    target = tmp_path / "other.ics"
+    target.write_bytes(b"original")
+    output = tmp_path / "semester.ics"
+    output.hardlink_to(target)
+    semester.write_calendar({}, output)
+    assert output.read_bytes().startswith(b"BEGIN:VCALENDAR\r\n")
+    assert target.read_bytes() == b"original"
 
 
 def test_semester_cli_parser():

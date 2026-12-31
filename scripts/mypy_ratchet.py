@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Run mypy and fail only on type errors that are new.
 
-The code base had type errors before mypy was added to CI. Fixing them all at
-once would mean one huge change, so the ones that were there are counted per
-file and error code in mypy-baseline.json, and CI fails when any count goes up
-or a new file or code appears. Line numbers are left out on purpose: editing a
-file moves its errors around without making them new.
+The original baseline counted existing errors by file and error code. The
+baseline is now empty, so every new error fails CI. Unrecognized diagnostics
+must also fail the check, including when updating the baseline.
 
     python scripts/mypy_ratchet.py            # check, as CI does
     python scripts/mypy_ratchet.py --update   # write the current counts as the new baseline
@@ -24,7 +22,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent   # repo root: this file lives in scripts/
 BASELINE = HERE / "mypy-baseline.json"
-ERROR = re.compile(r"^(?P<file>[^:]+):\d+(?::\d+)?: error: .*\[(?P<code>[a-z0-9-]+)\]$")
+# Stop at the line number, not the colon in a Windows drive letter.
+ERROR = re.compile(r"^(?P<file>.+?):\d+(?::\d+)?: error: .*\[(?P<code>[a-z0-9-]+)\]$")
 
 
 def current(extra: list[str]) -> tuple[Counter[str], str]:
@@ -34,10 +33,17 @@ def current(extra: list[str]) -> tuple[Counter[str], str]:
         sys.stdout.write(proc.stdout + proc.stderr)
         raise SystemExit(proc.returncode)
     counts: Counter[str] = Counter()
+    unparsed = False
     for line in proc.stdout.splitlines():
         m = ERROR.match(line)
         if m:
             counts[f"{Path(m['file']).as_posix()} [{m['code']}]"] += 1
+        elif ": error:" in line:
+            unparsed = True
+    if unparsed or (proc.returncode and not counts):
+        sys.stdout.write(proc.stdout + proc.stderr)
+        print("Could not parse all mypy errors. The baseline was not changed.")
+        raise SystemExit(1)
     return counts, proc.stdout
 
 

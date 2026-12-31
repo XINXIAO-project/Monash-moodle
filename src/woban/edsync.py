@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
+from typing import TypedDict
 
 from . import edlib
 from .edlib import EdAuthError, EdClient, db_connect, now_iso
@@ -148,9 +149,16 @@ def my_user_id(client: EdClient) -> int | None:
     return uid
 
 
+class SyncResult(TypedDict):
+    new_threads: int
+    new_replies: int
+    failed: int
+    failures: list[dict[str, str | int]]
+
+
 def sync(course_ids: list[int] | None = None, full: bool = False, workers: int = 4, log=print,
-         client: EdClient | None = None, only_threads: set[int] | None = None) -> dict:
-    """增量同步跟踪的课（或指定的课）。返回 {new_threads, new_replies}。"""
+         client: EdClient | None = None, only_threads: set[int] | None = None) -> SyncResult:
+    """增量同步跟踪的课（或指定的课）。返回新增数量和可重试的失败项。"""
     client = client or EdClient()
     conn = db_connect()
     try:
@@ -162,7 +170,7 @@ def sync(course_ids: list[int] | None = None, full: bool = False, workers: int =
 
         started = now_iso()
         total_threads = total_replies = 0
-        failures = []
+        failures: list[dict[str, str | int]] = []
         me = my_user_id(client)
         for cid in course_ids:
             row = conn.execute("SELECT code FROM courses WHERE id=?", (cid,)).fetchone()

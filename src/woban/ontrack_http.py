@@ -99,7 +99,9 @@ def filter_applicable_cookies(records: list[dict[str, Any]], base_url: str, now:
         name = c.get("name")
         value = c.get("value")
         domain = c.get("domain")
-        path = c.get("path") if isinstance(c.get("path"), str) and c["path"].startswith("/") else "/"
+        path = c.get("path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            path = "/"
         if (
             not isinstance(name, str)
             or not name

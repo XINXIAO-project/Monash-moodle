@@ -1,7 +1,7 @@
 """Linux 面板里的图标，用各家桌面都认的 StatusNotifierItem 和 dbusmenu，经 D-Bus 说话（jeepney，纯 Python）。
 
 KDE、Xfce、Cinnamon、MATE、LXQt、Budgie 和 Ubuntu 自带的 GNOME 都会显示它。没装扩展的 GNOME 不显示，
-这时 shown 看应用列表里有没有窝伴：有的话藏起来也能从那里叫回来。提醒走系统通知，和图标在不在没关系。
+这时 shown 看应用列表里有没有安伴：有的话藏起来也能从那里叫回来。提醒走系统通知，和图标在不在没关系。
 
 连接只归这里的线程用，别的线程要发什么就放进 outbox。
 """
@@ -87,7 +87,7 @@ class Tray:
     def note(self, title: str, text: str, button: str) -> bool:
         """系统通知，点它会放进来一个 "note"。有的桌面（Xfce）还会多画一个按钮，button 是上面的字。"""
         if self.alive:
-            body = ("Woban", 0, str(self.icon), title, html.escape(text, quote=False), ["default", button], {"desktop-entry": ("s", "woban")}, -1)
+            body = ("Anban", 0, str(self.icon), title, html.escape(text, quote=False), ["default", button], {"desktop-entry": ("s", "woban")}, -1)
             self.outbox.append((new_method_call(NOTES, "Notify", "susssasa{sv}i", body), "note"))
         return self.alive
 

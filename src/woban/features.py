@@ -16,13 +16,14 @@ import re
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from . import htmldom, moodlelib
 from .moodlelib import BASE_URL, HOST, MoodleAuthError, MoodleClient, MoodleRefused, filename_from, is_attachment
 from .paths import SECRETS_DIR, write_secret, page_timezone
 from .syncer import clean, course_code, safe_name
+from .timestamps import parse_iso
 
 MOODLE_URL_RE = re.compile(r"/mod/(\w+)/view\.php\?(?:.*&)?id=(\d+)")
 
@@ -61,6 +62,7 @@ def _due_item(e: dict, now: int) -> dict:
     action = e.get("action") or {}
     name = clean(e.get("name", ""))
     kind = KIND_RE.search(name)
+    event_type = e.get("eventtype") or "event"
     ts = e.get("timesort") or e.get("timestart")
     return {
         "id": e.get("id"),
@@ -68,7 +70,7 @@ def _due_item(e: dict, now: int) -> dict:
         "course_id": c.get("id"),
         "name": re.sub(r"\s+is due$", "", name),
         "kind": (kind.group(1) or kind.group(2)).lower() if kind
-                else EVENTTYPE_KIND.get(e.get("eventtype"), e.get("eventtype") or "event"),
+                else EVENTTYPE_KIND.get(event_type, event_type),
         "activity": clean(e.get("activityname")),
         "module": e.get("modulename"),
         "due": _ts(ts),
@@ -178,7 +180,8 @@ def fetch_ical(url: str, timeout: int = 30) -> str:
 def parse_ical(text: str) -> list[dict]:
     """最小的 VEVENT 解析：折行、转义、UTC 时间。只取我们用得到的字段。"""
     lines = re.sub(r"\r?\n[ \t]", "", text).splitlines()
-    events, cur = [], None
+    events = []
+    cur: dict[str, str] | None = None
     for line in lines:
         if line == "BEGIN:VEVENT":
             cur = {}
@@ -267,7 +270,10 @@ def grades(client: MoodleClient, course_id: int, graded_only: bool = False) -> l
         title = name_cell.find(cls="rowtitle") or name_cell
         kind = name_cell.find("span", cls="text-uppercase")
         link = title.find("a")
-        cell = lambda c: (tr.find("td", cls=c).text() if tr.find("td", cls=c) else "")  # noqa: E731
+        def cell(c: str) -> str:
+            td = tr.find("td", cls=c)
+            return td.text() if td else ""
+
         fb = tr.find("td", cls="column-feedback")
         for menu in grade.find_all(cls="action-menu"):          # 测验的分数旁边有个菜单（“Actions Grade analysis”），不是分数
             if menu.parent:
@@ -296,18 +302,18 @@ def grades(client: MoodleClient, course_id: int, graded_only: bool = False) -> l
 
 # 页面上的时间按 Moodle 账号的时区显示。马来西亚校区的账号是 UTC+8（和日历接口对得上：11:55 PM ↔ 15:55Z）；
 # 澳洲校区可以设置 timezone=Australia/Melbourne，自动使用当地夏令时。
-PAGE_TZ = page_timezone()
 NOT_SUBMITTED = {"no submission", "not submitted", "draft (not submitted)", "no attempt", "new"}
 
 
-def parse_page_time(text: str) -> int | None:
+def parse_page_time(text: str, tz: tzinfo | None = None) -> int | None:
     """"Sunday, 6 September 2026, 11:55 PM" → 时间戳；"-" 或认不出来 → None。"""
     text = clean(text)
     for fmt in ("%A, %d %B %Y, %I:%M %p", "%d %B %Y, %I:%M %p"):
         try:
-            return int(datetime.strptime(text, fmt).replace(tzinfo=PAGE_TZ).timestamp())
+            date = datetime.strptime(text, fmt)
         except ValueError:
             continue
+        return int(date.replace(tzinfo=tz or page_timezone()).timestamp())
     return None
 
 
@@ -322,6 +328,8 @@ def assignments(client: MoodleClient, course: dict, now: int | None = None) -> l
     table = doc.find("table", cls="generaltable")
     if table is None:
         return []
+    # 每页读一次。不要在导入时读，否则时区写错了连 monash config 都打不开。
+    tz = page_timezone()
     out, section = [], ""
     for tr in table.find_all("tr"):
         tds = tr.find_all("td")
@@ -329,7 +337,7 @@ def assignments(client: MoodleClient, course: dict, now: int | None = None) -> l
             continue
         section = tds[0].text() or section
         link = tds[1].find("a")
-        due_ts = parse_page_time(tds[2].text())
+        due_ts = parse_page_time(tds[2].text(), tz)
         status, grade = tds[3].text(), tds[4].text()
         graded = grade not in ("", "-")
         submitted = status.lower() not in NOT_SUBMITTED
@@ -367,7 +375,7 @@ def _posted(tags: list) -> tuple[str | None, int | None]:
             return _ts(int(stamp)), int(stamp)
         if tag.get("datetime"):
             try:
-                return tag.get("datetime"), int(datetime.fromisoformat(tag.get("datetime")).timestamp())
+                return tag.get("datetime"), int(parse_iso(tag.get("datetime")).timestamp())
             except ValueError:
                 return tag.get("datetime"), None
     return None, None
@@ -552,8 +560,9 @@ def find(client: MoodleClient, query: str, courses: list[dict], types: set[str] 
         state = client.course_state(c["id"])
         sections = {s["number"]: s for s in state["section"]}
 
-        def section_path(num):
-            names, seen = [], set()
+        def section_path(num: int | None) -> str:
+            names: list[str] = []
+            seen: set[int] = set()
             while num is not None and num in sections and num not in seen:
                 seen.add(num)
                 s = sections[num]

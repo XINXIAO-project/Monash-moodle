@@ -17,6 +17,7 @@ MCP 本身不消耗额度，只有工具返回的内容进上下文才算，所�
 """
 from __future__ import annotations
 
+import io
 import json
 import re
 import sqlite3
@@ -26,6 +27,7 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timedelta, timezone
+from typing import TypedDict
 
 from . import __version__, edlib, edquery, help_menu, jobs, textextract, widgets
 from . import features as F
@@ -51,6 +53,7 @@ from .mcp_catalog import (  # noqa: F401
     PARAM_HELP,
     STATUS,
     TOOL_DEFS,
+    Tool,
     B,
     I,
     S,
@@ -140,7 +143,13 @@ def _clip(text: str, limit: int, offset: int = 0) -> str:
 
 # ---------------------------------------------------------------- 后台：登录、同步、续期
 
-_login = {"running": False, "result": None, "error": None}
+class _LoginState(TypedDict):
+    running: bool
+    result: dict | None
+    error: str | None
+
+
+_login: _LoginState = {"running": False, "result": None, "error": None}
 _sync_thread: threading.Thread | None = None
 
 
@@ -148,11 +157,11 @@ def _run_login():
     from .browser_login import LoginFailed, ensure_login
     try:
         r = ensure_login(log=log)
-        _login.update(result=r, error=None)
+        _login.update({"result": r, "error": None})
         log(f"登录成功，会话还剩 {r.get('time_remaining')} 秒")
         start_sync()
     except (LoginFailed, OSError) as e:
-        _login.update(error=str(e))
+        _login["error"] = str(e)
         log(f"登录失败：{e}")
     finally:
         _login["running"] = False
@@ -200,7 +209,8 @@ def _start_get_skipped(wanted: str) -> str:
 def _safe_sync(quick: bool = False):
     try:
         st = jobs.sync_all(log=log, quick=quick)
-        log(f"同步完成：{json.dumps(st.get('errors') or {}, ensure_ascii=False)}")
+        if st.get("sync_state") != "busy":
+            log(f"同步完成：{json.dumps(st.get('errors') or {}, ensure_ascii=False)}")
     except Exception:  # noqa: BLE001
         log("同步出错：\n" + traceback.format_exc())
 
@@ -281,7 +291,20 @@ def _background_tick(every_sync: float, every_touch: float, last_touch: float) -
     return last_touch
 
 
-_mail = {"thread": None, "next": 0.0, "auth_logged": False}
+class _WorkerState(TypedDict):
+    thread: threading.Thread | None
+    auth_logged: bool
+
+
+class _MailState(_WorkerState):
+    next: float
+
+
+class _AttendanceState(_WorkerState):
+    last_keepalive: float
+
+
+_mail: _MailState = {"thread": None, "next": 0.0, "auth_logged": False}
 
 
 def start_mail_sync() -> bool:
@@ -296,8 +319,9 @@ def start_mail_sync() -> bool:
     _mail["next"] = time.time() + minutes * 60
     if not gmail.mirrored():
         return False
-    _mail["thread"] = threading.Thread(target=_sync_mail, name="gmail-sync", daemon=True)
-    _mail["thread"].start()
+    thread = threading.Thread(target=_sync_mail, name="gmail-sync", daemon=True)
+    _mail["thread"] = thread
+    thread.start()
     return True
 
 
@@ -326,7 +350,7 @@ def _sync_mail():
         store.close()
 
 
-_attendance = {"thread": None, "last_keepalive": 0.0, "auth_logged": False}
+_attendance: _AttendanceState = {"thread": None, "last_keepalive": 0.0, "auth_logged": False}
 
 
 def start_attendance_work() -> str | None:
@@ -352,8 +376,9 @@ def start_attendance_work() -> str | None:
         work = ("keepalive", attendance.maintain, "keepalive")
     if work is None:
         return None
-    _attendance["thread"] = threading.Thread(target=_attendance_job, args=work, name="attendance", daemon=True)
-    _attendance["thread"].start()
+    thread = threading.Thread(target=_attendance_job, args=work, name="attendance", daemon=True)
+    _attendance["thread"] = thread
+    thread.start()
     return work[0]
 
 
@@ -386,7 +411,7 @@ def t_status(args):
         # Claude Code 那项要起一个 claude 子进程，最多 20 秒，在这里没必要
         return doctor.run(skip=("check_claude_code",))
     st = jobs.read_status()
-    moodle = {"logged_in": False}
+    moodle: dict[str, bool | int | str] = {"logged_in": False}
     try:
         c = client()
         left = c.time_remaining()
@@ -394,14 +419,17 @@ def t_status(args):
     except MoodleAuthError as e:
         moodle["problem"] = str(e)
         moodle["calendar_fallback"] = bool(F.load_calendar_url())
-    ed = {"token_set": jobs.have_ed_token()}
-    try:
-        con = edlib.db_connect()
-        ed["tracked_courses"] = [edquery._short_code(r["code"]) for r in
-                                 con.execute("SELECT code FROM courses WHERE tracked=1")]
-        con.close()
-    except Exception:  # noqa: BLE001
-        pass
+    ed = {"enabled": load_settings().get("use_ed", True), "token_set": jobs.have_ed_token()}
+    if ed["enabled"]:
+        try:
+            con = edlib.db_connect()
+            try:
+                ed["tracked_courses"] = [edquery._short_code(r["code"]) for r in
+                                         con.execute("SELECT code FROM courses WHERE tracked=1")]
+            finally:
+                con.close()
+        except Exception:  # noqa: BLE001
+            pass
     from . import update_check
     return {"moodle": moodle, "ed": ed, "last_sync": st.get("last_sync"), "sync_errors": st.get("errors"),
             "sync_state": st.get("sync_state"), "last_complete_sync": st.get("last_complete_sync"),
@@ -418,7 +446,7 @@ def t_login(args):
         return "登录窗口已经开着了，请用户在窗口里完成登录。"
     if session_ok():
         return "Moodle 已经是登录状态，不用重新登录。"
-    _login.update(running=True, error=None)
+    _login.update({"running": True, "error": None, "result": None})
     threading.Thread(target=_run_login, name="login", daemon=True).start()
     return ("正在用户电脑上打开 Moodle 登录窗口（如果 Okta 还记得登录，会在后台自动完成、不弹窗）。"
             "请用户在窗口里登录 Monash，完成后窗口会自动关闭，并开始同步。"
@@ -483,14 +511,8 @@ def t_todo(args):
 
 def study_todo(days: int = 7) -> dict:
     """完整的待办。桌宠用的也是这一份。"""
-    from . import todo
-    c = _client_or_none()
-    try:
-        courses = _tracked_or_current() if c else []
-    except MoodleAuthError:
-        courses = []
-    from . import update_check
-    out = todo.build(c, courses, days)
+    from . import todo, update_check
+    out = todo.build(_client_or_none(), days=days)
     if (update := update_check.info()):
         out["update"] = update      # 面板顶部显示成横幅，带上作者写的更新说明
     return out
@@ -504,7 +526,7 @@ def t_courses(args):
         con = db_connect()
         moodle = [{"id": r["id"], "code": r["code"], "name": r["folder"], "tracked": bool(r["tracked"])}
                   for r in con.execute("SELECT id, code, folder, tracked FROM courses ORDER BY id DESC")]
-    return {"moodle": moodle, "ed": edquery.courses(_ed())}
+    return {"moodle": moodle, "ed": edquery.courses(_ed()) if load_settings().get("use_ed", True) else []}
 
 
 def t_due(args):
@@ -610,6 +632,7 @@ def t_find_activities(args):
 
 def t_list_files(args):
     con = db_connect()
+    params: list[int | str] = []
     if args.get("skipped"):
         from . import skipped as SK
         cid = _local_course_id(args["course"]) if args.get("course") else None
@@ -621,14 +644,14 @@ def t_list_files(args):
     if args.get("links"):
         if not args.get("course"):
             raise ValueError("links=true 要同时给 course")
-        q, params = "SELECT folder, section, title, url FROM links WHERE course_id=?", [_local_course_id(args["course"])]
+        q = "SELECT folder, section, title, url FROM links WHERE course_id=?"
+        params.append(_local_course_id(args["course"]))
         if args.get("week"):
             q += " AND folder LIKE ?"
             params.append(f"Week {int(args['week']):02d}%")
         return [dict(r) for r in con.execute(q + " ORDER BY folder, rowid LIMIT 200", params)]
     ed = [] if args.get("since_days") else _ed_files(args)   # Ed 课件没有“同步时间”，since_days 只看 Moodle
     q = "SELECT f.path, f.size, f.title, f.synced_at FROM files f WHERE f.removed_at IS NULL"
-    params = []
     if args.get("course"):
         try:
             cid = _local_course_id(args["course"])
@@ -811,17 +834,49 @@ def _with_replies(t: dict) -> dict:
     )
 
 
+def _fit_ed_updates(data: dict) -> dict:
+    """进度已经记下了。缩短回复预览，不能让通用的字符截断把后面整篇帖子和 JSON 结尾截走。"""
+    def fits() -> bool:
+        return len(json.dumps(data, ensure_ascii=False)) <= MAX_OUT
+
+    if fits():
+        return data
+    data["note"] = "本页内容较长，已缩短预览。omitted_replies 是省略的回复数，传 ref 给 read_ed_thread 可读全文。"
+    threads = [*data["threads_with_new_replies"], *data["my_threads_with_unread_replies"]]
+    # 优先保留每帖最近的回复。短对话不必跟着长对话一起截掉。
+    keep = max((len(t["new_replies"]) for t in threads), default=0)
+    while keep:
+        keep //= 2
+        for thread in threads:
+            replies = thread["new_replies"]
+            if len(replies) > keep:
+                thread["omitted_replies"] = thread.get("omitted_replies", 0) + len(replies) - keep
+                del replies[:len(replies) - keep]
+        if fits():
+            return data
+    # 标题本身也可能很长。两组各至多 100 帖，另有 20 个关注帖，数字 id 可以直接打开。
+    for thread in [*data["new_threads"], *threads]:
+        title = "".join(c if c.isprintable() else " " for c in thread.get("title", "")[:50])
+        brief = {"id": thread["id"], "ref": str(thread["id"]), "title": title}
+        if "new_replies" in thread:
+            brief.update(new_replies=[], omitted_replies=thread.get("omitted_replies", 0))
+        thread.clear()
+        thread.update(brief)
+    return data
+
+
 def t_ed_updates(args):
     """上次调用之后的新帖/新回复 + 我的帖子（发的/关注的/收藏的）有没看过的回复。"""
     conn = _ed()
     d = edquery.new_activity(conn, args.get("since"), args.get("course"), cursor=ED_CURSOR,
-                             advance=not args.get("peek", False), limit=int(args.get("limit", 30)))
+                             advance=not args.get("peek", False), limit=min(100, int(args.get("limit", 30))))
     seen = {t["id"] for t in d["new_threads"]} | {t["id"] for t in d["threads_with_new_replies"]}
     mine = [t for t in edquery.following(conn, args.get("course"), 20)
             if (t["is_mine"] or t["is_watched"] or t["is_starred"]) and t["id"] not in seen]
-    return {"since": d["since"], "last_sync": d["last_sync"], "new_threads": _slim(d["new_threads"]),
-            "threads_with_new_replies": [_with_replies(t) for t in d["threads_with_new_replies"]],
-            "my_threads_with_unread_replies": [_with_replies(t) for t in mine]}
+    return _fit_ed_updates({
+        "since": d["since"], "last_sync": d["last_sync"], "has_more": d["has_more"], "new_threads": _slim(d["new_threads"]),
+        "threads_with_new_replies": [_with_replies(t) for t in d["threads_with_new_replies"]],
+        "my_threads_with_unread_replies": [_with_replies(t) for t in mine]})
 
 
 def t_ed_threads(args):
@@ -880,10 +935,10 @@ def t_ed_lessons(args):
 # ---------------------------------------------------------------- 工具表
 #
 # 工具清单每次对话都要整份发给 Claude（不调用也算额度），所以：能合并的合并，说明写短，
-TOOLS = {name: (globals()[fn_name], *rest) for name, (fn_name, *rest) in TOOL_DEFS.items()}
+TOOLS: dict[str, Tool] = {name: (globals()[spec[0]], *spec[1:]) for name, spec in TOOL_DEFS.items()}
 
 
-def available_tools() -> dict:
+def available_tools() -> dict[str, Tool]:
     """Gmail 和考勤是可选的，按设置决定加不加（student_tools）。不用 Ed 的人不列 Ed 的工具；
     邮箱和考勤都接好以后，接入用的 start_school_service_setup 也不再列，省 token。"""
     from . import student_tools
@@ -927,7 +982,8 @@ def call_tool(name: str, arguments: dict) -> dict:
             raise PermissionError(f"没有工具 {name}")
         data = tools[name][0](arguments or {})
         text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
-        result = {"content": [{"type": "text", "text": _clip(text, MAX_OUT)}]}
+        content = [{"type": "text", "text": _clip(text, MAX_OUT)}]
+        result: dict[str, object] = {"content": content}
         # A panel must never turn a successful text query into an error.
         try:
             view = widgets.payload(name, arguments or {}, data, _ed)
@@ -938,7 +994,7 @@ def call_tool(name: str, arguments: dict) -> dict:
         try:
             from . import update_check
             if (msg := update_check.ai_notice()):
-                result["content"].append({"type": "text", "text": msg})
+                content.append({"type": "text", "text": msg})
         except Exception:  # noqa: BLE001  更新提示可有可无，不能影响工具结果
             pass
         return result
@@ -958,23 +1014,25 @@ def call_tool(name: str, arguments: dict) -> dict:
 
 # ---------------------------------------------------------------- 协议
 
-def handle(msg: dict) -> dict | None:
+def handle(msg: object) -> dict | None:
     if not isinstance(msg, dict):
         # 2025-06-18 版协议不再有批量请求；收到数组或别的东西就当无效请求，别让 .get 把主循环弄崩
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "请求必须是一个 JSON 对象"}}
     method, mid = msg.get("method"), msg.get("id")
-    if not isinstance(msg.get("params", {}), dict):
+    p = msg.get("params", {})
+    if not isinstance(p, dict):
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
-    if method == "tools/call":
-        p = msg.get("params", {})
+    if method in ("tools/call", "prompts/get"):
         if not isinstance(p.get("name"), str) or not isinstance(p.get("arguments", {}), dict):
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid tool arguments"}}
+            kind = "tool" if method == "tools/call" else "prompt"
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Invalid {kind} arguments"}}
     if mid is None:
         return None  # 通知（notifications/initialized 等）不用回
+    result: dict[str, object]
     try:
         if method == "initialize":
-            asked = msg.get("params", {}).get("protocolVersion")
-            result = {"protocolVersion": asked if asked in SUPPORTED_PROTOCOLS else PROTOCOL,
+            asked = p.get("protocolVersion")
+            result = {"protocolVersion": asked if isinstance(asked, str) and asked in SUPPORTED_PROTOCOLS else PROTOCOL,
                       "capabilities": {"tools": {"listChanged": True}, "prompts": {}, "resources": {}},
                       "serverInfo": {"name": "monash", "version": __version__},
                       "instructions": ("只导课程资料模式：仅可列文件、读文件、搜课件、读取 Ed Lessons 和测验题、导出课件。"
@@ -991,7 +1049,7 @@ def handle(msg: dict) -> dict | None:
             result = {"resourceTemplates": []}
         elif method == "resources/read":
             try:
-                result = widgets.read_resource((msg.get("params") or {}).get("uri", ""))
+                result = widgets.read_resource(p.get("uri", ""))
             except LookupError as e:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": str(e)}}
         elif method == "prompts/list":
@@ -999,16 +1057,14 @@ def handle(msg: dict) -> dict | None:
         elif method == "prompts/get":
             if load_settings().get("materials_only"):
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "只导课程资料模式下没有个人学习提示"}}
-            p = msg.get("params") or {}
             try:
-                result = help_menu.get_prompt(p.get("name"), p.get("arguments"))
+                result = help_menu.get_prompt(p["name"], p.get("arguments"))
             except KeyError:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"没有提示 {p.get('name')}"}}
             except ValueError as e:
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": str(e)}}
         elif method == "tools/call":
-            p = msg.get("params") or {}
-            name = p.get("name")
+            name = p["name"]
             canonical = name if load_settings().get("materials_only") else LEGACY_TOOL_ALIASES.get(name, name)
             if canonical not in available_tools():
                 return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"没有工具 {name}"}}
@@ -1024,8 +1080,10 @@ def handle(msg: dict) -> dict | None:
 
 def main(background: bool = True) -> None:
     # Windows 上管道默认是本地代码页（cp1252/cp936），中文会乱码甚至报错；协议要求 UTF-8
-    sys.stdin.reconfigure(encoding="utf-8")
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     ensure_private_dir(HOME)
     _stdio["on"] = True
     log(f"MCP 启动（{__version__}）")
@@ -1035,6 +1093,7 @@ def main(background: bool = True) -> None:
         line = line.strip()
         if not line:
             continue
+        reply: dict | None
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:

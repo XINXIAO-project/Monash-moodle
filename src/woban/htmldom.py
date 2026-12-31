@@ -120,8 +120,8 @@ class _Builder(HTMLParser):
     def handle_endtag(self, tag):
         self._close(tag)
 
-    def _close(self, tag):
-        n = self.cur
+    def _close(self, tag: str) -> None:
+        n: Node | None = self.cur
         while n is not None and n.tag != tag:
             n = n.parent
         if n is not None and n.parent is not None:

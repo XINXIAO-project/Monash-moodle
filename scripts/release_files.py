@@ -1,6 +1,6 @@
 """发布时放到 GitHub 上的两样东西。release.yml 用；desktop.yml 也用同一个压缩包，像用户那样装一遍。
 
-    python scripts/release_files.py zip Woban.zip      给人下载的压缩包，README 里的下载链接就是它
+    python scripts/release_files.py zip Anban.zip      给人下载的压缩包，README 里的下载链接就是它。发布时另存一份叫 Woban.zip（见 release.yml）
     python scripts/release_files.py notes 1.0.0        这一版的说明，从 CHANGELOG 里取
 """
 from __future__ import annotations
@@ -19,9 +19,9 @@ FIRST_TIME = """
 
 ---
 
-**Installing for the first time?** Download `Woban.zip` below, unzip it and open the `Install` file for your system. If you already have Woban, press **Update** in it instead.
+**Installing for the first time?** Download `Anban.zip` below, unzip it and open the `Install` file for your system. If you already have Anban, press **Update** in it instead.
 
-**第一次安装？** 下载下面的 `Woban.zip`，解压后打开里面对应你的系统的 `Install` 文件。已经装过的话，在窝伴里点**更新**就好。
+**第一次安装？** 下载下面的 `Anban.zip`，解压后打开里面对应你的系统的 `Install` 文件。已经装过的话，在安伴里点**更新**就好。
 """
 
 

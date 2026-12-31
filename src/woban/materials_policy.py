@@ -7,7 +7,7 @@ import urllib.parse
 from . import paths
 
 # 空集合表示只允许这一条顶层命令；子命令使用显式白名单。
-COMMANDS = {
+COMMANDS: dict[str, set[str | None]] = {
     "setup": {None}, "login": {"moodle", "ed"}, "google": {"login", "status", "logout"},
     "changes": set(), "sync": set(), "skipped": set(), "export": set(), "courses": set(), "status": set(), "doctor": set(),
     "open": set(), "library": set(), "config": set(), "grep": set(), "help": set(), "mcp": set(),

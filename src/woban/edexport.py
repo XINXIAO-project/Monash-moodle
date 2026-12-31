@@ -20,7 +20,7 @@ import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO
 
 from . import edquery
 from .lessons import _label, course_folder, ensure_lessons_schema, lesson_folder, module_folders
@@ -120,7 +120,7 @@ def _links(l: dict) -> str:
     return "\n".join(md) + "\n"
 
 
-def write_zip(p: dict, out: BinaryIO) -> dict:
+def write_zip(p: dict, out: IO[bytes]) -> dict:
     """按 plan 写 zip 到 out（文件或临时文件），返回统计。"""
     total = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -137,6 +137,8 @@ def write_zip(p: dict, out: BinaryIO) -> dict:
 
 def _windows_downloads() -> Path | None:
     """Windows 的“下载”可能被挪到 D 盘或 OneDrive，按系统登记的位置找。"""
+    if sys.platform != "win32":
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -152,7 +154,7 @@ def _windows_downloads() -> Path | None:
         if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) != 0:
             return None
         try:
-            return Path(out.value)
+            return Path(out.value) if out.value else None
         finally:
             ctypes.windll.ole32.CoTaskMemFree(out)
     except (AttributeError, OSError, ValueError):

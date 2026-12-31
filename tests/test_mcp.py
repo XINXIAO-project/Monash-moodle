@@ -195,6 +195,25 @@ def test_malformed_tool_arguments_return_protocol_error(arguments):
     assert response["error"]["code"] == -32602
 
 
+@pytest.mark.parametrize("params", [{}, {"name": []}, {"name": "example", "arguments": ["bad"]}])
+def test_malformed_prompt_requests_return_protocol_error(params):
+    assert call("prompts/get", params)["error"]["code"] == -32602
+
+
+def test_stdio_can_use_an_in_memory_text_stream(monkeypatch):
+    import io
+
+    stdin = io.StringIO('not-json\n{"id":1,"method":"ping"}\n{"method":"notifications/initialized"}\n')
+    stdout = io.StringIO()
+    monkeypatch.setattr(M.sys, "stdin", stdin)
+    monkeypatch.setattr(M.sys, "stdout", stdout)
+    monkeypatch.setitem(M._stdio, "on", False)
+    M.main(background=False)
+    error, reply = map(json.loads, stdout.getvalue().splitlines())
+    assert error["error"]["code"] == -32700
+    assert reply == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
 def test_initialize_falls_back_to_our_protocol_for_unknown_versions():
     r = M.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                            "params": {"protocolVersion": "2099-01-01"}})["result"]
