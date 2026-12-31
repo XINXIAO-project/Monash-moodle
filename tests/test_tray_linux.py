@@ -84,8 +84,9 @@ def test_the_panel_can_draw_the_icon_and_open_the_menu(make):
     assert calls["RegisterStatusNotifierItem"].body == calls["RequestName"].body[:1] == (tray.name,)
     about = bus.ask("/StatusNotifierItem", T.PROPERTIES, "GetAll", "s", ("org.kde.StatusNotifierItem",)).body[0]
     assert about["Title"] == ("s", "Dot") and about["Menu"] == ("o", "/MenuBar") and about["ItemIsMenu"] == ("b", False)
+    partly = {255 * n // whole for whole in (4, 9) for n in range(whole + 1)}           # 放大一倍半这种大小，边上的像素只盖住一部分
     for w, h, pixels in about["IconPixmap"][1]:
-        assert len(pixels) == w * h * 4 and set(pixels[::4]) == {0, 255}                # 透明度在每个像素的第一个字节
+        assert len(pixels) == w * h * 4 and {0, 255} <= set(pixels[::4]) <= partly      # 透明度在每个像素的第一个字节
     assert bus.ask("/StatusNotifierItem", T.PROPERTIES, "Get", "ss", ("org.kde.StatusNotifierItem", "Status")).body == (("s", "Active"),)
     version, (root, props, children) = bus.ask("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "iias", (0, -1, [])).body
     assert root == 0 and props == {"children-display": ("s", "submenu")}
