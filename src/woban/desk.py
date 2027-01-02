@@ -103,7 +103,7 @@ class Task:
         self.name, self.started = name, 0.0
         self.code: int | None = None
         self.proc: subprocess.Popen | None = None
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def running(self) -> bool:
         with self.lock:
@@ -120,9 +120,9 @@ class Task:
 
         gently：到点了自己做的，不是用户点的，让着别的程序，刚开机、上着课的时候电脑不会因为它变慢。
         """
-        if self.running():
-            return False
-        with self.lock:
+        with self.lock:                              # 问和开要连着做，不然网页和桌宠同时来点，会开成两个
+            if self.running():
+                return False
             self.started, self.code = time.time(), None
             nice: dict[str, Any] = {"creationflags": BELOW_NORMAL} if gently and os.name == "nt" else {}
             self.proc = subprocess.Popen([*(["nice"] if gently and os.name != "nt" else []), sys.executable, "-X", "utf8", "-m", "woban.desk", self.name, *args],
@@ -714,7 +714,7 @@ class Desk:
     def signed_in(self) -> bool:
         from . import jobs
         if self.data is None or self.checked is None:
-            return (jobs.read_status().get("session") or {}).get("state") == "valid"
+            return (jobs.read_status().get("session") or {}).get("state") in ("valid", "network_error")        # 只是没网，不能说成要重新登录
         return not pet_alerts.signed_out(self.data) or signed_in_since(self.checked)
 
     def run(self) -> dict | None:

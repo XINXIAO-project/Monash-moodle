@@ -4,6 +4,7 @@ dynamic = ["version"]
 description = "A desktop pet that keeps an eye on Monash Moodle and Ed: due dates, course files, search and marks, all on your own computer. Also a local MCP server for Claude, Codex, Cursor and others, and a command line."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "XINXIAO-project" }]
 keywords = ["desktop-pet", "moodle", "edstem", "monash", "study-tools", "mcp", "model-context-protocol", "claude", "codex", "cursor", "cli"]

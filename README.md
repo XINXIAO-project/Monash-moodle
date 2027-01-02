@@ -60,7 +60,7 @@ It only reads. It **cannot** submit assignments, attempt quizzes or post on Ed; 
 - a class today that you have not checked in to, and OnTrack tasks to resubmit or new messages from your tutor, once you have connected them
 - a new version of Anban
 
-Apart from drafts, it says each thing once. It can only remind you while your computer is on and your pet is running. At night it only speaks when something is due within 3 hours or a draft has just passed its due date, and on Windows it hides while an app is full screen. While it is minimised, reminders come as Windows notifications.
+Apart from drafts, it says each thing once. If nobody is at the computer at that moment, it says it again when you are back (Windows and macOS). It can only remind you while your computer is on and your pet is running. At night it only speaks when something is due within 3 hours or a draft has just passed its due date, and on Windows it hides while an app is full screen. While it is minimised, reminders come as Windows notifications.
 
 ### Looks and moves
 

@@ -14,6 +14,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .local_state import atomic_write, read_text
 from .paths import DATA_DIR, ED_DB, ED_TOKEN_FILE, write_secret
 
 API_BASE = "https://edstem.org/api"
@@ -44,7 +45,7 @@ def load_token() -> str:
         return tok.strip()
     if not TOKEN_FILE.exists():
         raise EdAuthError(f"还没设置 Ed 令牌，运行 `monash login ed`（令牌在 {TOKEN_PAGE} 创建）")
-    return TOKEN_FILE.read_text(encoding="utf-8").strip()
+    return read_text(TOKEN_FILE).strip()
 
 
 def save_token(token: str) -> None:
@@ -76,14 +77,13 @@ def token_expiry(token: str) -> datetime | None:
 
 def load_config() -> dict:
     try:
-        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return json.loads(read_text(CONFIG_FILE))
     except (OSError, ValueError):
         return {}
 
 
 def save_config(cfg: dict) -> None:
-    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write(CONFIG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
 
 
 # --------------------------------------------------------------------------

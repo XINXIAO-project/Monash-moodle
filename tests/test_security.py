@@ -51,7 +51,7 @@ def _fake_opener(monkeypatch, responses):
         sent.append(req)
         return responses.pop(0)
     monkeypatch.setattr(moodlelib, "REQUEST_GAP", 0)
-    monkeypatch.setattr(moodlelib._opener, "open", fake_open)
+    monkeypatch.setattr(moodlelib._opener(), "open", fake_open)
     return sent
 
 
@@ -75,7 +75,7 @@ def test_cookie_goes_to_moodle_but_not_to_the_cloudfront_hop(tmp_path, monkeypat
 
 def test_urllib_never_follows_redirects_by_itself():
     assert moodlelib._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
-    assert any(isinstance(h, moodlelib._NoRedirect) for h in moodlelib._opener.handlers)
+    assert any(isinstance(h, moodlelib._NoRedirect) for h in moodlelib._opener().handlers)
 
 
 def test_resolve_stops_at_the_first_offsite_hop(monkeypatch):

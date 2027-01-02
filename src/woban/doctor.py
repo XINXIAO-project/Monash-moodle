@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import urllib.error
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +37,13 @@ JSON_SECRET = re.compile(
 )
 COOKIE_HEADER = re.compile(r"(Cookie:\s*)[^\r\n]+", re.I)
 GOOGLE_TOKEN = re.compile(r"\b(?:ya29\.[A-Za-z0-9._-]+|1//[A-Za-z0-9._-]+)")
+# 每一段最长多少都要写明：不写的话，碰到一长串没有空格的字，时间按长度的平方涨，几万个字就要十几秒，桌宠跟着卡住
+EMAIL = re.compile(r"[\w.%+-][\w.%+'’-]{0,63}(?:@|%40)(?:[\w-]{1,63}\.)+[A-Za-z]{2,}")
+SLASHES = r"(?:[\\/]|%5C|%2F){1,32}"          # 网址的参数里，斜杠写成 %5C、%2F
+# 谁的个人文件夹都算，包括系统写的短名字 ZHANGS~1，和别的电脑上的 \\server\home\zhang。网址里的 monash.edu/home/course 不算，所以正斜杠前面不能是字。
+# 名字里可能有空格，看不出到哪里为止，就一直遮到文件夹名里不会有的符号：宁可多遮半句话，不能露出半个名字
+NAME_CHAR = r"""(?:(?!%5C|%2F)[^\\/"'<>|:*?\r\n]|'(?=\w))"""
+SOMEONE = re.compile(rf"(?:\b[a-z](?::|%3A)|(?<![\w.~])|(?=\\|%5C)){SLASHES}(?:Users|home){SLASHES}{NAME_CHAR}+", re.I)
 
 
 def _check(name: str, status: str, detail: str, fix: str = "") -> dict:
@@ -46,14 +54,28 @@ def scrub(text: str) -> str:
     """日志摘要里万一带了凭据，遮掉再给人看。"""
     out = JSON_SECRET.sub(r"\1…\2", text)
     out = COOKIE_HEADER.sub(r"\1…", out)
-    out = GOOGLE_TOKEN.sub("…", out)
+    out = EMAIL.sub("…@…", GOOGLE_TOKEN.sub("…", out))
     return SECRET.sub(r"\1…", out)
 
 
 def without_home(text: str) -> str:
-    """个人文件夹换成 ~：里面有电脑的用户名，常常就是真名。"""
-    home = str(Path.home())
-    return text.replace(home, "~").replace(home.replace("\\", "\\\\"), "~")
+    """个人文件夹换成 ~：里面有电脑的用户名，常常就是真名。正斜杠、反斜杠、大小写和网址里的写法都要认得，报错的程序各写各的。"""
+    if not re.search(SLASHES, text, re.I):
+        return text
+    try:
+        parts = re.split(r"[\\/]+", str(Path.home()).rstrip("\\/"))
+    except (RuntimeError, OSError):              # 有些后台账号没有主目录，常见路径仍然要遮
+        parts = []
+    if len(parts) > 1:                            # 服务器上它可能就是 /
+        # 同一种写法只试一次，避免路径很深时在相同的写法之间反复回溯。
+        choices = []
+        for part in parts:
+            forms = dict.fromkeys((part, urllib.parse.quote(part), urllib.parse.quote_plus(part)))
+            choices.append("(?:" + "|".join(map(re.escape, forms)) + ")")
+        home = SLASHES.join(choices)
+        # 本机主目录可能有好几层。若别人的名字以本机用户名开头，须遮到下一个分隔符，不能把 Li Zhang 缩成 ~ Zhang。
+        text = re.sub(home + rf"(?![\w.-]){NAME_CHAR}*", "~", text, flags=re.I)
+    return SOMEONE.sub("~", text)
 
 
 # ---------------------------------------------------------------- 各项检查
@@ -189,7 +211,7 @@ def check_claude_desktop() -> dict:
     if not path.exists():
         return _check("Claude Desktop", WARN, "还没接入 monash", "要在 Claude 里用的话：monash setup claude")
     try:
-        entry = json.loads(path.read_text(encoding="utf-8") or "{}").get("mcpServers", {}).get(claude_setup.SERVER_NAME)
+        entry = json.loads(path.read_text(encoding="utf-8-sig") or "{}").get("mcpServers", {}).get(claude_setup.SERVER_NAME)
     except ValueError:
         return _check("Claude Desktop", FAIL, f"配置文件不是合法的 JSON：{path}", "monash setup claude（会先备份）")
     if not entry:
@@ -343,6 +365,11 @@ def run(skip: tuple = (), deep: bool = False) -> dict:
     if deep:
         from . import doctor_deep
         results += doctor_deep.run()
+    # JSON 和本地 MCP 读的是这里的结果。普通检查和深度检查都做完后，连同修法里的路径一起遮掉。
+    for check in results:
+        for field in ("detail", "fix"):
+            if check.get(field):
+                check[field] = without_home(scrub(check[field]))
     return {"version": __version__, "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "ok": not any(r["status"] == FAIL for r in results), "checks": results}
 
@@ -358,5 +385,5 @@ def render(report: dict) -> str:
     out.append("都没问题。" if not bad and all(r["status"] == OK for r in report["checks"])
                else f"{len(bad)} 项有问题（✗），先按 → 后面的做。" if bad else "没有大问题，! 的几项可以看一下。")
     out.append("需要别人帮忙时，把上面整段发过去就行（不包含密码、令牌之类的东西）。")
-    return without_home("\n".join(out))
+    return without_home(scrub("\n".join(out)))
 

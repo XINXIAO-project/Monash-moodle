@@ -135,7 +135,8 @@ def look() -> int:
     pet.save_state(pet.load_state() | {"welcomed": True, "name": "豆豆", "still": list(PACKS)})
     p = pet.Pet(lambda: data, lang="zh")
     crashes: list = []
-    p.root.report_callback_exception = lambda *what: crashes.append(what)
+    setattr(p, "trouble", lambda *what: crashes.append(what))        # 每半秒做的那几件事出错时也走这里（见 Pet.safely）
+    p.root.report_callback_exception = p.trouble
 
     def steps():
         if sys.platform.startswith("linux"):

@@ -36,6 +36,6 @@ Tags with a suffix, such as `v1.1.0-beta`, and releases marked as pre-release ar
 
 | Script | Runs in | Checks |
 | --- | --- | --- |
-| `scripts/check_dist.py dist <version>` | every PR, release | one wheel and one sdist with the right version; every module in `src/` is in the wheel; no `__pycache__`, tests, databases, cookies, tokens or `.env` files; the `monash` entry point and README are in the metadata |
+| `scripts/check_dist.py dist <version>` | every PR, release | One wheel and one sdist match the project name and version in both filenames and metadata. Both include and declare only `LICENSE` as a license file. The wheel includes every module, the `monash` entry point and README metadata. Only the sdist can include Python tests. Both exclude caches, databases, cookies, tokens and `.env` files. |
 | `scripts/release_files.py zip <file>`, `notes <version>` | desktop, release | makes `Anban.zip` from the commit, with only the files that installing needs, and the text of the release |
 | `scripts/smoke_test.py <monash> <version>` | every PR, release (built wheel) | `monash --version` and `monash help` work; `monash mcp` answers `initialize`, `tools/list` and `prompts/list`, every listed tool has a description and input schema, and notifications get no reply. It uses an empty temporary data folder, so it needs no login and no network. |

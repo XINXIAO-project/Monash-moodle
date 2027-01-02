@@ -21,9 +21,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .local_state import patiently
 from .paths import DATA_DIR, SECRETS_DIR, ensure_private_dir, write_secret
 from .update_check import package_spec
 
@@ -34,6 +36,7 @@ TOKEN_FILE = SECRETS_DIR / "gmail-token.json"
 DB_FILE = DATA_DIR / "gmail" / "gmail.db"
 # New projects get 6,000 quota units per user per minute; messages.get costs 5.
 # Spacing requests keeps a full sync near half of that, leaving room for live tools.
+# The few messages that fill() reads at the same moment share one pause on purpose: somebody is waiting for them.
 MIN_REQUEST_INTERVAL = 0.1
 RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded"}
 _last_request = [0.0]
@@ -117,6 +120,11 @@ class Client:
         self.token_file = token_file
         self.credentials = credentials
 
+    @cached_property
+    def opener(self) -> urllib.request.OpenerDirector:
+        """One for all requests: building it reads every certificate of the system, about 0.1 s each time."""
+        return urllib.request.build_opener(_NoRedirect())
+
     def _credentials(self):
         if self.credentials is None:
             if not self.token_file.is_file():
@@ -127,7 +135,7 @@ class Client:
                 )
             _, Credentials, _ = _google()
             try:
-                self.credentials = Credentials.from_authorized_user_file(str(self.token_file))
+                self.credentials = patiently(lambda: Credentials.from_authorized_user_file(str(self.token_file)))
             except (ValueError, OSError) as e:
                 raise GmailAuthError("Gmail credentials cannot be loaded; reconnect Gmail") from e
         if not self.credentials.valid:
@@ -157,14 +165,13 @@ class Client:
             method=method,
             headers={"Authorization": "Bearer " + credentials.token, "Content-Type": "application/json"},
         )
-        opener = urllib.request.build_opener(_NoRedirect())
         for attempt in range(5):
             wait = _last_request[0] + MIN_REQUEST_INTERVAL - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
             _last_request[0] = time.monotonic()
             try:
-                with opener.open(req, timeout=45) as response:
+                with self.opener.open(req, timeout=45) as response:
                     raw = response.read(64 * 1024 * 1024 + 1)
                     if len(raw) > 64 * 1024 * 1024:
                         raise GmailError("Gmail response exceeded the size limit")

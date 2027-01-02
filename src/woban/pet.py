@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import importlib
 import json
@@ -24,6 +25,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from . import __version__, desk_services, errors, pet_alerts, pet_art, theme, update_check
@@ -32,6 +34,7 @@ from .browser_login import okta_since
 from .desk import BUSY, NO_BROWSER, OFFLINE, Desk, app_windows, close_window, guess_zone, known, local, marks, never_synced, pet_name, read_ed, signed_in_since
 from .desk_pages import ED_HOME, NAMES, RESULTS
 from .keepalive_service import NO_WINDOW, _platform, system_lang
+from .local_state import atomic_write, file_lock, patiently, read_text
 from .paths import DATA_DIR, HOME, load_settings
 from .pet_looks import DEFAULT, LOOKS, Pose
 from .pet_moves import MOVES, PACKS, of
@@ -52,6 +55,7 @@ RETRY_SECONDS = (20, 40, 80, 160, 300)       # 没查到的话隔多久再查：
 SIZES = (2, 3, 4, 5)
 SIZE_LABELS = {"zh": ("小", "中", "大", "特大"), "en": ("Small", "Medium", "Large", "Extra large")}
 EVERY = (50, 110)                 # 没事的时候隔多少秒做一个动作
+ALONE = 60                        # 键盘鼠标这么多秒没动，说话的时候电脑前可能没有人
 KEEP_IMAGES = 80                  # 放大好的画面最多留几张
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -137,10 +141,13 @@ def load_state() -> dict:
                             "lang": "", "auto_sync": True, "units_ok": False, "welcomed": False, "name": "", "away": False, "version": "",
                             "look": DEFAULT, "still": []}       # still：关掉了哪几组动作
     try:
-        saved = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        saved = json.loads(read_text(STATE_FILE))
         base.update({k: v for k, v in saved.items() if k in base})
-    except (OSError, ValueError, AttributeError):
+    except (FileNotFoundError, ValueError, AttributeError):
         pass
+    except OSError:                               # 有，可是读不出来：这次先照新的来，但不存，不然它的名字和样子就真没了
+        errors.note(*sys.exc_info())
+        base["unread"] = True
     if base["size"] not in SIZES:
         base["size"] = 3
     base["name"] = pet_name(str(base["name"] or ""))
@@ -155,7 +162,8 @@ def load_state() -> dict:
 
 def save_state(state: dict) -> None:
     """窗口那边（网页上看过了什么）和桌宠会同时来存，一个一个来，不然旧的可能盖掉新的。"""
-    from .local_state import atomic_write
+    if state.get("unread"):
+        return
     with SAVING:
         try:
             atomic_write(STATE_FILE, json.dumps(state, ensure_ascii=False))
@@ -164,7 +172,6 @@ def save_state(state: dict) -> None:
 
 
 def running() -> bool:
-    from .local_state import file_lock
     if not LOCK_FILE.exists():
         return False
     try:
@@ -196,7 +203,7 @@ def start() -> bool:
     """在后台打开。已经在桌面上就返回 False。"""
     if running():
         return False
-    STOP_FILE.unlink(missing_ok=True)
+    _clear(STOP_FILE)
     HOME.mkdir(parents=True, exist_ok=True)
     state = load_state()
     if state["away"]:                             # 特地打开的，就该看得见；开机自启的才照上次那样藏着
@@ -216,10 +223,23 @@ def launch(*extra: str) -> None:
 def show(path: str = "/todo") -> None:
     """请桌面上的那只打开窗口（又点了一次桌面图标，或者刚更新完）。"""
     try:
-        SHOW_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SHOW_FILE.write_text(path, encoding="utf-8")
+        atomic_write(SHOW_FILE, path)
     except OSError:
         pass
+
+
+def _waiting(note: Path) -> bool:
+    """有没有这张字条。正被删掉的文件，Windows 连在不在都不让问：当作没有，下一轮再问。"""
+    try:
+        return note.exists()
+    except OSError:
+        return False
+
+
+def _clear(note: Path) -> None:
+    """收掉留给它的一张字条。实在收不掉也不耽误别的。"""
+    with contextlib.suppress(OSError):
+        patiently(lambda: note.unlink(missing_ok=True))
 
 
 def stop(wait: float = 5) -> bool:
@@ -291,6 +311,35 @@ def presenting() -> bool:
     return ok and state.value in (2, 3, 4)
 
 
+def idle() -> float:
+    """键盘鼠标多少秒没动了。问不到的系统上当作一直有人。"""
+    try:
+        if _platform() == "windows":
+            last = (ctypes.c_uint * 2)(8)                    # LASTINPUTINFO：自己多大、上次动是开机后第几毫秒
+            if _windll().user32.GetLastInputInfo(last):
+                return max(0, ctypes.c_int(_windll().kernel32.GetTickCount() - last[1]).value) / 1000
+        if _platform() == "mac":
+            ask = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGEventSourceSecondsSinceLastEventType
+            ask.restype, ask.argtypes = ctypes.c_double, (ctypes.c_int, ctypes.c_uint)
+            return max(0.0, ask(0, 0xFFFFFFFF))              # 不管是哪个程序收到的、哪一种动作
+    except (OSError, AttributeError):
+        pass
+    return 0.0
+
+
+def screen_at(x: int, y: int) -> tuple[int, int, int, int] | None:
+    """这一点在哪个显示器上，左上右下；哪个都照不到它，就给最近的那个。只有 Windows 上问得到。"""
+    if _platform() != "windows":
+        return None
+    from ctypes import wintypes
+    user, about = _windll().user32, (ctypes.c_long * 10)(40)      # MONITORINFO：自己多大、整个显示器、去掉任务栏以后、是不是主屏
+    user.MonitorFromPoint.restype, user.MonitorFromPoint.argtypes = wintypes.HMONITOR, (wintypes.POINT, wintypes.DWORD)
+    user.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.c_void_p)
+    if not user.GetMonitorInfoW(user.MonitorFromPoint(wintypes.POINT(x, y), 2), about):
+        return None
+    return about[1], about[2], about[3], about[4]
+
+
 def open_window(tk):
     """Tcl 读启动脚本偶尔会失败（文件正被杀毒软件占着），隔一会儿再试就好。"""
     for wait in (0.3, 1, None):
@@ -330,6 +379,10 @@ class Pet:
         self.drag: tuple[int, int, int, int] | None = None
         self.dragged = False
         self.card = self.bubble = None
+        self.telling: list[str] = []                # 气泡里这条提醒，和并进“还有 N 条”的，在 seen 里的 key
+        self.told_at = 0.0
+        self.missed: set[str] = set()               # 说的时候电脑前没有人的，等人回来再说
+        self.hold = 0.0                             # 提醒没能冒出来：到这个时候再试
         self.signing = self.syncing = self.sync_quiet = self.updating = False
         self.news = update_check.info()             # 有没有新版本，几秒看一次缓存；真去查是在 refresh 里
         self.reopen: list[str] | None = None        # 更新好了：退出以后带着这些参数重新打开
@@ -392,7 +445,7 @@ class Pet:
         self.label.bind("<Button-2>", self.menu)                       # macOS 的右键
         self.label.bind("<Control-Button-1>", self.menu)
         self.label.bind("<Destroy>", self._release_tk_resources)
-        root.report_callback_exception = errors.note                # 一次出错不该让它消失
+        root.report_callback_exception = self.trouble               # 一次出错不该让它消失
         self.resize()
         self.room = self.area()
         self.place()
@@ -445,21 +498,26 @@ class Pet:
             x, y = self.state["x"], self.state["y"]
         if not (isinstance(x, int) and isinstance(y, int)):
             x, y = self.floor()
-        left, top, right, bottom = self.area()                       # 拔掉显示器以后也要找得到它
-        self.x, self.y = max(left, min(x, right - self.w)), max(top, min(y, bottom - self.h))
+        self.x, self.y = self.within(self.area(), x, y)               # 拔掉显示器以后也要找得到它
+        cx, cy = self.x + self.w // 2, self.y + self.h // 2
+        screen = screen_at(cx, cy)                                   # 几个显示器不一样高，围着它们的长方形里就有照不到的角落
+        if screen and not (screen[0] <= cx < screen[2] and screen[1] <= cy < screen[3]):
+            self.x, self.y = self.within(screen, self.x, self.y)
         n = self.scale                                               # 在主屏左边、上边时坐标是负的，要写成 +-9；写成 -9 会从右边数
         self.root.geometry(f"{pet_art.W * n}x{pet_art.H * n}+{self.x - pet_art.LEFT * n}+{self.y - pet_art.TOP * n}")
         for window in (self.card, self.bubble):
             if window is not None:
                 self.beside(window)
 
+    def within(self, room: tuple[int, int, int, int], x: int, y: int) -> tuple[int, int]:
+        left, top, right, bottom = room
+        return max(left, min(x, right - self.w)), max(top, min(y, bottom - self.h))
+
     def beside(self, window):
-        """卡片和气泡放在桌宠上方，放不下就放下面，左右不出屏幕。"""
+        """卡片和气泡放在桌宠上方，放不下就放下面，不伸到别的显示器上去。"""
         window.update_idletasks()
         w, h, gap = window.winfo_reqwidth(), window.winfo_reqheight(), 6
-        left, top, right, bottom = self.area()
-        if left <= self.x + self.w / 2 < self.root.winfo_screenwidth() and self.x >= 0:
-            right = min(right, self.root.winfo_screenwidth()) if self.x < self.root.winfo_screenwidth() else right
+        left, top, right, bottom = screen_at(self.x + self.w // 2, self.y + self.h // 2) or self.area()
         x = max(left + 8, min(self.x + self.w - w, right - w - 8))
         y = self.y - h - gap if self.y - h - gap >= top else min(self.y + self.h + gap, bottom - h)
         window.geometry(f"+{int(x)}+{int(y)}")
@@ -564,30 +622,62 @@ class Pet:
         threading.Thread(target=work, daemon=True).start()
 
     def tick(self):
-        now = time.time()
-        if STOP_FILE.exists():
+        """半秒一轮。哪一步出了意外都记下来，别的几步照做，下一轮照样来：停在这里的话，它就再也不动了，不提醒，请它退出也不听。"""
+        if _waiting(STOP_FILE):
             return self.quit()
-        if SHOW_FILE.exists():
+        self.step += 1
+        for part in (self.asked, self.catch_up, self.receive, self.check_tasks, self.look_around, self.wander, self.draw):
+            self.safely(part)
+            if self.reopen is not None:
+                return self.quit()
+        self.later("tick", 180 if time.time() < self.walk_until else 550, self.tick)
+
+    def safely(self, part: Callable[[], object]):
+        try:
+            part()
+        except Exception:  # noqa: BLE001
+            self.trouble(*sys.exc_info())
+
+    def trouble(self, *what):
+        """出了意外：记下来。没搭完的卡片和气泡收掉，它们看不见，却会让后面的提醒一直等。"""
+        errors.note(*what)
+        for name in ("card", "bubble"):
+            window = getattr(self, name)
             try:
-                path = local(SHOW_FILE.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                path = "/todo"
-            SHOW_FILE.unlink(missing_ok=True)
-            if path == "/todo":                              # 更新完重开时，藏着的还藏着
-                self.come_back()
-            if self.state["welcomed"] or not self.new:       # 第一次出现时引导会自己打开
-                self.go(path)
+                if window is not None and (not window.winfo_exists() or window.state() == "withdrawn"):
+                    self.close(name)
+            except Exception:  # noqa: BLE001  连它怎么样了都问不出来：当作没有了
+                setattr(self, name, None)
+
+    def asked(self):
+        """又点了一次桌面图标，或者刚更新完：那边留了一张字条，写着打开哪一页。
+
+        先拿到一边再看：看的时候又来一张的话，那张留到下一轮。
+        """
+        try:
+            taken = SHOW_FILE.with_suffix(".taken")
+            if not taken.exists():
+                os.replace(SHOW_FILE, taken)
+            path = local(taken.read_text(encoding="utf-8", errors="replace"))
+            taken.unlink()
+        except OSError:                                      # 没有字条。或者正被别的程序占着，下一轮再来：收不掉就不能照做，不然半秒开一次
+            return
+        if path == "/todo":                                  # 更新完重开时，藏着的还藏着
+            self.come_back()
+        if self.state["welcomed"] or not self.new:           # 第一次出现时引导会自己打开
+            self.go(path)
+
+    def catch_up(self):
+        """在窗口里换了语言、名字、形象，这里跟着换。"""
         if self.desk.lang != self.lang:
             self.speak()
         if self.state["name"] != self.name:
             self.renamed()
         if self.state["look"] != self.look:
             self.change()
-        self.receive()
-        self.step += 1
-        self.check_tasks()
-        if self.reopen is not None:
-            return self.quit()
+
+    def look_around(self):
+        """有没有新版本，屏幕变了没有，该不该躲起来。"""
         if self.step % 10 == 0:
             self.news = update_check.info()
         if self.step % 4 == 0:
@@ -597,6 +687,10 @@ class Pet:
             self.hide(self.away() or presenting())
             if self.tray:
                 self.tray.update(self.name or NAMES[self.lang], self.tray_items())
+
+    def wander(self):
+        """没事的时候自己动一动。"""
+        now = time.time()
         if self.desk.wish:                                            # 在网页上点了一个动作：藏着的也出来做给人看
             wish, self.desk.wish = self.desk.wish, ""
             self.come_back()
@@ -606,12 +700,10 @@ class Pet:
         elif now >= self.next_move and not (self.move or self.card or self.bubble or self.drag or self.hidden) and self.playful(now):
             self.act(self.pick())
         if now < self.walk_until:
-            before = self.x
-            self.place(self.x + self.direction * self.scale * 2, self.y)
-            if self.x == before:                                      # 走到边上了
+            there = self.x + self.direction * self.scale * 2
+            self.place(there, self.y)
+            if self.x != there:                                       # 走到边上了
                 self.rest()
-        self.draw()
-        self.later("tick", 180 if now < self.walk_until else 550, self.tick)
 
     def playful(self, now: float) -> bool:
         """现在适不适合自己动一动。夜里睡着的时候、说了别打扰的时候都安静待着。"""
@@ -633,6 +725,7 @@ class Pet:
         if yes:
             self.rest()
             self.close("card")
+            self.take_back()
             self.close("bubble")
             self.root.withdraw()
         else:
@@ -681,6 +774,7 @@ class Pet:
         self.tray.note(title, text, self.t[page])
 
     def minimise(self):
+        self.heard()
         self.state["away"] = True
         self.hide(self.away())
         if self.away() and "tray" not in self.state["seen"]:          # 第一次告诉用户去了哪里
@@ -759,11 +853,13 @@ class Pet:
                 self.show_card()
         self.receive_marks()
         # 数据半小时才换一次，但“还剩 3 小时”要到点就说，所以每次都看一眼
-        if self.new or self.data is None or self.card or self.bubble or self.drag or self.hidden and (not self.away() or presenting()):
-            return
         now = time.time()
-        news = None if self.updating else self.news
-        found, muted = pet_alerts.alerts({**self.data, "update": news}, now, self.lang), now < self.state["mute_until"]
+        if self.new or self.data is None or self.card or self.bubble or self.drag or now < self.hold or self.hidden and (not self.away() or presenting()):
+            return
+        if self.missed and idle() < ALONE:         # 人回来了，刚才没人看见的再说一遍
+            self.missed.clear()
+        news, muted = None if self.updating else self.news, now < self.state["mute_until"]
+        found = [a for a in pet_alerts.alerts({**self.data, "update": news}, now, self.lang) if a["key"] not in self.missed]
         said = dict(self.state["seen"])
         item, more = pet_alerts.pick(found, dict(said), now, muted)
         if item and item.get("action") == "submit" and not self.failed and now - (self.checked or 0) > SURE_SECONDS:
@@ -774,24 +870,56 @@ class Pet:
         if self.state["seen"] != said:             # 登录好了会划掉“请登录”，那时没有话要说，也得存。不然重开以后再过期就不提醒了
             save_state(self.state)
         if item:
-            if item["key"].startswith("update:"):
-                update_check.should_notify()                 # 记下说过了，后台续期任务不用再弹一次
-            if self.away():
-                unit = self.units()(item["course"]).label if item["course"] else ""
-                head, body = (item["note"], f'{unit} {item["title"]}') if unit else (item["title"], item["note"])
-                self.note(head, "\n".join((body, pet_alerts.WORDS[self.lang]["more"].format(n=more)) if more else (body,)),
-                          "settings" if item["key"].startswith("update:") else "attendance" if item.get("action") == "attendance" else "todo")
-            else:
-                self.say(item, more)
+            fresh = [key for key in self.state["seen"] if key not in said]
+            try:
+                self.remind(item, more)
+            except Exception:                      # 没冒出来就不算说过。隔一分钟再试，不然会半秒试一次
+                self.telling, self.hold = fresh, now + 60
+                self.take_back()
+                raise
+            if not self.away():
+                self.telling, self.told_at = fresh, now
+
+    def remind(self, item: dict, more: int):
+        """说一条提醒：看得见它时用气泡，收在图标里时用系统通知。"""
+        if item["key"].startswith("update:"):
+            update_check.should_notify()                 # 记下说过了，后台续期任务不用再弹一次
+        if not self.away():
+            return self.say(item, more)
+        unit = self.units()(item["course"]).label if item["course"] else ""
+        head, body = (item["note"], f'{unit} {item["title"]}') if unit else (item["title"], item["note"])
+        self.note(head, "\n".join((body, pet_alerts.WORDS[self.lang]["more"].format(n=more)) if more else (body,)),
+                  "settings" if item["key"].startswith("update:") else "attendance" if item.get("action") == "attendance" else "todo")
+
+    def heard(self):
+        """用户正在点它，冒着的那条就是看见了。"""
+        self.telling = []
+
+    def take_back(self):
+        """提醒刚冒出来就被别的话盖掉、被全屏的程序挡住：当作还没说过，过后再说一遍。"""
+        if self.telling:
+            for key in self.telling:
+                self.state["seen"].pop(key, None)
+            self.telling = []
+            save_state(self.state)
+
+    def fade(self):
+        """气泡的时间到了。从说之前到现在一直没人碰过电脑的，多半没人看见，等人回来再说一遍。"""
+        if self.telling and idle() > time.time() - self.told_at + ALONE:
+            self.missed.update(self.telling)
+            self.take_back()
+        self.close("bubble")
 
     # ---- 登录和同步：在子进程里做，网页上点的也归这里报结果
 
     def sign_in(self):
+        self.heard()
         self.tell("signing" if self.desk.login.start() else "sign_in_busy")
 
     def sync(self):
         if self.new:
             return self.desk.open("/setup")
+        self.heard()
         if self.desk.syncing.start():
             self.tell("syncing")
         else:
@@ -803,6 +931,7 @@ class Pet:
     def update(self):
         """点了“更新”：在子进程里装，装好了自己重新打开。"""
         from . import jobs
+        self.heard()
         if self.desk.syncing.running() or jobs.syncing():
             return self.tell("update_busy")
         self.desk.updating.start()
@@ -887,6 +1016,8 @@ class Pet:
         if window is None:
             return
         setattr(self, name, None)
+        if name == "bubble":
+            self.telling = []
         if _platform() == "mac":                     # 刚出现就销毁的窗口，苹果会一直留在屏幕上
             window.withdraw()
             self.root.after(400, window.destroy)
@@ -942,6 +1073,7 @@ class Pet:
         widget.bind("<Leave>", lambda e: widget.configure(font=self.fonts[font]))
 
     def say(self, item: dict, more: int = 0):
+        self.take_back()
         window, body = self.popup("bubble")
         if self.name and not item.get("plain"):
             self.text(body, self.name, "small", self.soft).pack(anchor="w", pady=(0, self.px(3)))
@@ -970,7 +1102,7 @@ class Pet:
             self.text(body, pet_alerts.WORDS[self.lang]["more"].format(n=more), "small", self.soft).pack(anchor="w", pady=(self.px(4), 0))
         self.beside(window)
         self.show(window)
-        self.later("bubble", 600_000 if item.get("action") in ("name", "submit") else 20_000, lambda: self.close("bubble"))      # 起名只问一次；忘了提交要扣分，别一闪就没了
+        self.later("bubble", 600_000 if item.get("action") in ("name", "submit") else 20_000, self.fade)      # 起名只问一次；忘了提交要扣分，别一闪就没了
 
     def welcome(self):
         """第一次出现时直接打开引导；关掉了也没关系，点它还能再开。课早就同步好的，只请用户起个名字。"""
@@ -1256,10 +1388,11 @@ class Pet:
         self.remember()
 
     def quit(self):
-        self.desk.close()                                             # 位置在拖完时就存好了。这时屏幕可能少了一块，不能照现在的存
+        """哪一样没收好都要退出。位置在拖完时就存好了：这时屏幕可能少了一块，不能照现在的存。"""
+        self.safely(self.desk.close)
         if self.tray:
-            self.tray.close()
-        STOP_FILE.unlink(missing_ok=True)
+            self.safely(self.tray.close)
+        _clear(STOP_FILE)
         self.root.destroy()
 
     def note_version(self):
@@ -1298,11 +1431,11 @@ def main(argv: list[str] | None = None) -> int:
     HOME.mkdir(parents=True, exist_ok=True)
     os.chdir(HOME)
     argv = sys.argv[1:] if argv is None else argv
-    show(*argv[1:2]) if argv[:1] == ["show"] else SHOW_FILE.unlink(missing_ok=True)
-    from .local_state import file_lock
+    show(*argv[1:2]) if argv[:1] == ["show"] else _clear(SHOW_FILE)
     try:
         with file_lock(LOCK_FILE, timeout=0):
-            STOP_FILE.unlink(missing_ok=True)
+            _clear(STOP_FILE)
+            _clear(SHOW_FILE.with_suffix(".taken"))
             pet = Pet()
             pet.run()
     except TimeoutError:

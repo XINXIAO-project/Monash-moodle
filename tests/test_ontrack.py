@@ -221,7 +221,7 @@ def test_normalize_base_url_enforces_https_and_rejects_credentials(monkeypatch):
 
 def test_http_never_follows_redirects_and_redacts_token(monkeypatch):
     assert ontrack._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
-    assert any(isinstance(h, ontrack._NoRedirect) for h in ontrack._opener.handlers)
+    assert any(isinstance(h, ontrack._NoRedirect) for h in ontrack._opener().handlers)
 
     sent = []
 
@@ -232,7 +232,7 @@ def test_http_never_follows_redirects_and_redacts_token(monkeypatch):
             io.BytesIO(b'{"error":"bad secret-tok-999"}'),
         )
 
-    monkeypatch.setattr(ontrack._opener, "open", fake_open)
+    monkeypatch.setattr(ontrack._opener(), "open", fake_open)
     client = ontrack.OnTrackClient(
         session={
             "base_url": "https://ontrack.example.edu",
@@ -386,7 +386,7 @@ def test_download_file_reassembles_206_range_and_validates_zip_and_pdf(monkeypat
             "Content-Type": "application/zip",
         }),
     ]
-    monkeypatch.setattr(ontrack._opener, "open", lambda req, timeout: responses.pop(0))
+    monkeypatch.setattr(ontrack._opener(), "open", lambda req, timeout: responses.pop(0))
     client = ontrack.OnTrackClient(
         session={"base_url": "https://ontrack.example.edu", "username": "alice", "access_token": "tok", "provenance": "environment"},
         delay=0,
@@ -399,7 +399,7 @@ def test_download_file_reassembles_206_range_and_validates_zip_and_pdf(monkeypat
 
     # filenotfound.pdf 被拦截
     monkeypatch.setattr(
-        ontrack._opener,
+        ontrack._opener(),
         "open",
         lambda req, timeout: FakeResp(200, b"%PDF-1.4\n", {
             "Content-Type": "application/pdf",
@@ -680,7 +680,7 @@ def test_doctor_and_help_cover_ontrack_safely(isolated_ontrack, monkeypatch):
 def test_task_sheet_edge_cases_and_atomic_cache(isolated_ontrack, monkeypatch):
     # 非 PDF 响应或魔数不符被拒绝
     monkeypatch.setattr(
-        ontrack._opener,
+        ontrack._opener(),
         "open",
         lambda req, timeout: FakeResp(200, b"<html>error</html>", {"Content-Type": "text/html"}),
     )
@@ -827,7 +827,7 @@ def test_refresh_cookie_renewal_and_http_retry_edge_cases(isolated_ontrack, monk
     # 2. exchange 遇到 500 瞬时故障时保留 refresh_cookies；遇到 401/null 时才剥离
     monkeypatch.setattr(ontrack, "exchange_refresh_cookies", orig_exchange)
     monkeypatch.setattr(
-        ontrack._opener,
+        ontrack._opener(),
         "open",
         lambda req, timeout: FakeResp(500, b'{"error":"upstream down"}'),
     )
@@ -836,7 +836,7 @@ def test_refresh_cookie_renewal_and_http_retry_edge_cases(isolated_ontrack, monk
     assert ontrack.load_stored_session(base).get("refresh_cookies")
 
     monkeypatch.setattr(
-        ontrack._opener,
+        ontrack._opener(),
         "open",
         lambda req, timeout: FakeResp(200, json.dumps({
             "auth_token": "expired-new",
@@ -873,7 +873,7 @@ def test_refresh_cookie_renewal_and_http_retry_edge_cases(isolated_ontrack, monk
         return FakeResp(200, b"[]")
 
     monkeypatch.setattr(ontrack, "resolve_session", fake_resolve)
-    monkeypatch.setattr(ontrack._opener, "open", fake_send)
+    monkeypatch.setattr(ontrack._opener(), "open", fake_send)
     cl = ontrack.OnTrackClient(
         session={"base_url": base, "username": "alice", "access_token": "stale-tok", "provenance": "browser"},
         delay=0,
@@ -886,7 +886,7 @@ def test_refresh_cookie_renewal_and_http_retry_edge_cases(isolated_ontrack, monk
         write_calls.append(req.get_method())
         return FakeResp(401, b"{}")
 
-    monkeypatch.setattr(ontrack._opener, "open", fake_write_send)
+    monkeypatch.setattr(ontrack._opener(), "open", fake_write_send)
     with pytest.raises(ontrack.OnTrackAuthError):
         cl.update_task_state(42, 11, "need_help")
     assert write_calls == ["PUT"]
@@ -1007,7 +1007,7 @@ def test_ontrack_write_gates_fail_closed(isolated_ontrack, monkeypatch, capsys, 
     assert cli.main(["ontrack", "submit", "FIT2004", "1.1P", "--file", str(pdf), "--comment", "c" * 4096, "--confirm"]) == 1
     capsys.readouterr()
     monkeypatch.setattr(ontrack, "OnTrackClient", orig_client_cls)
-    monkeypatch.setattr(ontrack._opener, "open", lambda req, timeout: FakeResp(200, b"{}"))
+    monkeypatch.setattr(ontrack._opener(), "open", lambda req, timeout: FakeResp(200, b"{}"))
     raw_cl = ontrack.OnTrackClient(
         session={"base_url": "https://ontrack.example.edu", "username": "alice", "access_token": "tok", "provenance": "environment"},
         delay=0,

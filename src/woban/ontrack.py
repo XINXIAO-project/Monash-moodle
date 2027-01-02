@@ -226,11 +226,17 @@ def exchange_refresh_cookies(
 
 
 def load_stored_session(base_url: str | None = None) -> dict[str, Any] | None:
-    if not SESSION_FILE.is_file():
-        return None
     try:
-        data = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _stored_session(base_url)
+    except OSError:
+        return None
+
+
+def _stored_session(base_url: str | None = None) -> dict[str, Any] | None:
+    """记着的那份登录。有这个文件却读不出来就报错，见 save_stored_session。"""
+    try:
+        data = json.loads(local_state.read_text(SESSION_FILE, encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
@@ -249,10 +255,10 @@ def save_stored_session(session: dict[str, Any], *, keep_refresh: bool = True) -
     ensure_private_dir(SESSION_FILE.parent)
     lock_path = SESSION_FILE.with_suffix(".lock")
     with local_state.file_lock(lock_path):
-        prev = load_stored_session(session["base_url"])
         to_save = dict(session)
-        if keep_refresh and prev and prev.get("username") == session.get("username"):
-            if "refresh_cookies" not in to_save and prev.get("refresh_cookies"):
+        if keep_refresh and "refresh_cookies" not in to_save:
+            prev = _stored_session(session["base_url"])          # 读不出来就不存：当成没有的话，能续期的那一份就丢了，要重新登录
+            if prev and prev.get("username") == session.get("username") and prev.get("refresh_cookies"):
                 to_save["refresh_cookies"] = prev["refresh_cookies"]
         write_secret(SESSION_FILE, json.dumps(to_save, ensure_ascii=False, indent=2) + "\n")
     return to_save

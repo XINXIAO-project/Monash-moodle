@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timedelta
 from datetime import time as clock
 
+from .local_state import read_text
 from .paths import DATA_DIR, write_secret
 
 SESSION_FILE = DATA_DIR / "attendance" / "session.json"
@@ -24,8 +25,8 @@ KEEP = 10
 
 def _load() -> dict:
     try:
-        return json.loads(SESSION_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+        return json.loads(read_text(SESSION_FILE))
+    except (FileNotFoundError, ValueError):
         return {}
 
 

@@ -4,9 +4,11 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from email.message import Message
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -189,6 +191,153 @@ def test_atomic_write_waits_while_another_program_reads_the_file(tmp_path, monke
     with pytest.raises(PermissionError):
         local_state.atomic_write(dest, "newer")
     assert dest.read_text() == "new" and list(tmp_path.iterdir()) == [dest] and sum(waits) < 2
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """别的程序占着一个文件：前 times 次去读都被拒绝。"""
+    real, left = Path.read_text, {}
+
+    def read(self, *a, **k):
+        if left.get(self.name, 0) > 0:
+            left[self.name] -= 1
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(local_state.time, "sleep", lambda s: None)
+    return lambda path, times: left.update({path.name: times})
+
+
+def test_a_file_held_for_a_moment_is_not_an_empty_one(tmp_path, monkeypatch, held):
+    """以前当成什么也没存过：桌宠忘了名字和形象，接着一存，就真的没了。"""
+    from woban import attendance_session, home, pet
+    for module, name in ((paths, "SETTINGS_FILE"), (jobs, "STATUS_FILE"), (pet, "STATE_FILE"), (attendance_session, "STATUS_FILE")):
+        monkeypatch.setattr(module, name, tmp_path / f"{module.__name__}.json")
+    elsewhere = tmp_path / "location.json"
+    elsewhere.write_text(json.dumps({"home": str(tmp_path / "other")}), encoding="utf-8")
+    paths.SETTINGS_FILE.write_text('{"browser": "mine"}', encoding="utf-8")
+    jobs.STATUS_FILE.write_text('{"last_sync": "2027-01-01"}', encoding="utf-8")
+    pet.STATE_FILE.write_text('{"name": "团子", "look": "cat"}', encoding="utf-8")
+    attendance_session.STATUS_FILE.write_text('{"status": "ok"}', encoding="utf-8")
+    for path in (elsewhere, paths.SETTINGS_FILE, jobs.STATUS_FILE, pet.STATE_FILE, attendance_session.STATUS_FILE):
+        held(path, 3)
+    assert home.resolve_home({}, elsewhere, tmp_path) == tmp_path / "other"
+    assert paths.load_settings()["browser"] == "mine" and jobs.read_status() == {"last_sync": "2027-01-01"}
+    assert (pet.load_state()["name"], pet.load_state()["look"]) == ("团子", "cat") and attendance_session.read_status() == {"status": "ok"}
+
+
+def test_a_sign_in_held_for_a_moment_is_still_a_sign_in(tmp_path, monkeypatch, held):
+    """以前 OnTrack 正要换新的登录时碰上，能续期的那一份就丢了，过几天又要重新登录。"""
+    from woban import edlib, edquery, ontrack
+    monkeypatch.setattr(ML, "COOKIE_FILE", tmp_path / "moodle-cookie")
+    monkeypatch.setattr(edlib, "TOKEN_FILE", tmp_path / "ed-token")
+    monkeypatch.setattr(edlib, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(ontrack, "SESSION_FILE", tmp_path / "ontrack.json")
+    monkeypatch.delenv("ED_TOKEN", raising=False)
+    ML.save_cookies({"MoodleSession": "made-up"})
+    edlib.save_token("made.up")
+    (tmp_path / "cursors.json").write_text('{"news": "2027-01-01"}', encoding="utf-8")
+    session = {"base_url": "https://ontrack.example.edu", "username": "alice", "access_token": "made-up-1"}
+    ontrack.save_stored_session({**session, "refresh_cookies": [{"name": "refresh_token", "value": "made-up"}]})
+    for path in (ML.COOKIE_FILE, edlib.TOKEN_FILE, tmp_path / "cursors.json", ontrack.SESSION_FILE):
+        held(path, 3)
+    assert ML.load_cookies() == {"MoodleSession": "made-up"} and edlib.load_token() == "made.up" and edquery.read_cursor("news") == "2027-01-01"
+    assert ontrack.save_stored_session({**session, "access_token": "made-up-2"})["refresh_cookies"]
+
+
+def test_what_cannot_be_read_is_never_overwritten(tmp_path, monkeypatch, held):
+    monkeypatch.setattr(paths, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(jobs, "STATUS_FILE", tmp_path / "status.json")
+    for path, save, load in ((paths.SETTINGS_FILE, paths.save_settings, paths.load_settings), (jobs.STATUS_FILE, jobs.update_status, jobs.read_status)):
+        save({"browser": "mine"})
+        held(path, 10 ** 6)
+        assert load().get("browser") != "mine"                       # 读不出来也照样能启动
+        with pytest.raises(PermissionError):
+            save({"lang": "en"})
+        held(path, 0)
+        assert load()["browser"] == "mine"
+        path.write_text("{broken", encoding="utf-8")                 # 写坏了的，还是可以重新存
+        save({"lang": "en"})
+        assert load()["lang"] == "en"
+
+
+def test_what_was_kept_survives_when_the_file_stays_taken(tmp_path, monkeypatch, held):
+    """存新的要先看旧的：旧的读不出来就不存。以前当成没有，OnTrack 能续期的登录、别处看到了哪里、导出过哪些文件，就都丢了。"""
+    from woban import edlib, edquery, ontrack
+    monkeypatch.setattr(ontrack, "SESSION_FILE", tmp_path / "ontrack.json")
+    monkeypatch.setattr(edlib, "DATA_DIR", tmp_path)
+    session = {"base_url": "https://ontrack.example.edu", "username": "alice", "access_token": "made-up-1"}
+    ontrack.save_stored_session({**session, "refresh_cookies": [{"name": "refresh_token", "value": "made-up"}]})
+    con = edlib.db_connect(tmp_path / "ed.db")
+    con.executescript(edlib.SCHEMA)
+    cursors, manifest = tmp_path / "cursors.json", tmp_path / "FIT0000" / ".monash-export-manifest.json"
+    cursors.write_text('{"other": "2027-01-01T00:00:00+00:00"}', encoding="utf-8")
+    export.write_dir(export.Plan("FIT0000", entries=[("FIT0000/old.md", "old")]), tmp_path)
+    newer = export.Plan("FIT0000", entries=[("FIT0000/current.md", "current")])
+    for path, save in ((ontrack.SESSION_FILE, lambda: ontrack.save_stored_session({**session, "access_token": "made-up-2"})),
+                       (cursors, lambda: edquery.new_activity(con, cursor="cli")), (manifest, lambda: export.write_dir(newer, tmp_path))):
+        before = path.read_bytes()
+        held(path, 10 ** 6)
+        with pytest.raises(PermissionError):
+            save()
+        assert path.read_bytes() == before
+        held(path, 0)
+        save()
+    con.close()
+    assert ontrack.load_stored_session() == {**session, "access_token": "made-up-2", "refresh_cookies": [{"name": "refresh_token", "value": "made-up"}]}
+    assert set(json.loads(cursors.read_text(encoding="utf-8"))) == {"other", "cli", "cli:page"}
+    assert not (tmp_path / "FIT0000/old.md").exists() and (tmp_path / "FIT0000/current.md").exists()
+
+
+def test_a_new_sign_in_is_kept_without_looking_at_the_old_one(tmp_path, monkeypatch, held):
+    """新的那份自己带着续期用的，就不用等旧的读得出来。"""
+    from woban import ontrack
+    monkeypatch.setattr(ontrack, "SESSION_FILE", tmp_path / "ontrack.json")
+    session = {"base_url": "https://ontrack.example.edu", "username": "alice", "access_token": "made-up-1", "refresh_cookies": [{"name": "refresh_token", "value": "made-up-1"}]}
+    ontrack.save_stored_session(session)
+    held(ontrack.SESSION_FILE, 10 ** 6)
+    renewed = {**session, "access_token": "made-up-2", "refresh_cookies": [{"name": "refresh_token", "value": "made-up-2"}]}
+    ontrack.save_stored_session(renewed)
+    held(ontrack.SESSION_FILE, 0)
+    assert ontrack.load_stored_session() == renewed
+
+
+def test_threads_that_come_together_get_the_same_one():
+    """打开“分数”时四个线程同时去问 Moodle：证书只读一遍，别各读各的。"""
+    made = []
+
+    @local_state.once
+    def slow():
+        made.append(1)
+        threading.Event().wait(0.05)
+        return object()
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(lambda _: slow(), range(6)))
+    assert made == [1] and len(set(map(id, [*got, slow()]))) == 1
+    assert ML._opener() is ML._opener()
+
+
+def test_the_pet_keeps_its_name_even_if_the_file_stays_taken(tmp_path, monkeypatch, held):
+    from woban import errors, pet
+    noted = []
+    monkeypatch.setattr(errors, "note", lambda kind, *_: noted.append(kind))
+    monkeypatch.setattr(pet, "STATE_FILE", tmp_path / "pet.json")
+    pet.save_state({**pet.load_state(), "name": "团子"})
+    held(pet.STATE_FILE, 10 ** 6)
+    state = pet.load_state()
+    assert state["name"] == "" and noted == [PermissionError]
+    held(pet.STATE_FILE, 0)
+    pet.save_state({**state, "x": 5})
+    assert pet.load_state()["name"] == "团子"
+
+
+def test_a_power_cut_cannot_leave_an_empty_file(tmp_path, monkeypatch):
+    """换上去以前，内容要已经在硬盘上了。"""
+    done, real = [], os.replace
+    monkeypatch.setattr(local_state.os, "fsync", lambda fd: done.append("written"))
+    monkeypatch.setattr(local_state.os, "replace", lambda a, b: (done.append("replaced"), real(a, b)))
+    local_state.atomic_write(tmp_path / "state", "new")
+    assert done == ["written", "replaced"]
 
 
 def test_directory_export_cleans_only_owned_unmodified_files(tmp_path):
@@ -593,3 +742,10 @@ def test_presentation_total_xml_size_is_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(textextract, "OFFICE_XML_MAX", 60)
     with pytest.raises(ValueError, match="总大小"):
         textextract.office_parts(path)
+
+
+def test_opening_the_pet_does_not_wait_for_the_certificates():
+    """读一遍系统里的证书要 0.1 秒，到发第一个请求时再读。"""
+    code = "import ssl, sys; ssl.SSLContext.load_default_certs = lambda *a: sys.exit('read too early'); import woban.pet, woban.todo, woban.ontrack, woban.desk_services"
+    done = subprocess.run([sys.executable, "-X", "utf8", "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr

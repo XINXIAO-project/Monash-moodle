@@ -141,9 +141,10 @@ def test_moved_program_or_data_is_written_again(usual, registry, monkeypatch):
     shortcut._make(icon, "安伴")
     startup.turn(True)
     before = icon.read_text(encoding="utf-8"), link.read_text(encoding="utf-8")
-    icon.write_text("same place", encoding="utf-8")
+    marked = before[0] + "\nsame place"  # 保留模拟快捷方式的启动命令，另加一行辨认有没有重写
+    icon.write_text(marked, encoding="utf-8")
     startup.refresh()
-    assert icon.read_text(encoding="utf-8") == "same place"                       # 位置没变，不去动用户桌面上的东西
+    assert icon.read_text(encoding="utf-8") == marked                       # 位置没变，不去动用户桌面上的东西
     registry[link.name] = b"\x03" + bytes(11)
     monkeypatch.setattr(pet, "command", lambda: ["/new/python", "-m", "woban.pet"])
     startup.refresh()
@@ -205,6 +206,8 @@ def test_linux_entry_gets_the_new_name_and_stays_off(usual, monkeypatch):
 def test_a_blocked_entry_is_said_in_the_window_and_the_terminal(usual, registry, monkeypatch, capsys):
     from test_desk import Browser
 
+    write_link = shortcut._link
+
     def refuse(path, cmd, icon):
         raise PermissionError
     monkeypatch.setattr(shortcut, "_link", refuse)
@@ -214,7 +217,7 @@ def test_a_blocked_entry_is_said_in_the_window_and_the_terminal(usual, registry,
         b = Browser(d)
         _, headers, _ = b.post("/do/set", csrf=d.csrf, key="autostart", value="1", back="/settings")
         assert headers["Location"] == "/settings?said=start_failed" and WORDS["en"]["start_failed"] in b.get(headers["Location"])[2]
-        monkeypatch.setattr(shortcut, "_link", lambda path, cmd, icon: path.write_text("ok"))
+        monkeypatch.setattr(shortcut, "_link", write_link)
         _, headers, _ = b.post("/do/set", csrf=d.csrf, key="autostart", value="1", back="/setup")
         assert headers["Location"] == "/setup" and startup.is_on()
         row = b.get("/settings")[2].split(WORDS["en"]["s_start_do"])[1]

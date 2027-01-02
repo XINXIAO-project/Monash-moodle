@@ -22,8 +22,9 @@ something matters and shows the next 7 days when clicked.
   [0008](0008-the-pet-is-the-app.md), and none start at night or on a "do not disturb" day.
 - **Rules apart from the window.** `pet_alerts.py` takes the `monash todo` result and
   the time and returns what to say, so it is tested without a screen.
-- **Few interruptions.** Each reminder is said once. Several at the same time become one
-  bubble with a count. Nights and "do not disturb" let through only work due within
+- **Few interruptions.** Each reminder is said once. One that nobody could see is said again:
+  another message replaced it, a full-screen app hid it, or nobody had touched the mouse or
+  keyboard since before it appeared. Several at the same time become one bubble with a count. Nights and "do not disturb" let through only work due within
   3 hours. Replies count only for posts the student wrote or watches.
 - **Read-only.** It uses the same read-only calls as `monash todo`, every 30 minutes, and
   never opens a sign-in window by itself. When the session has expired it makes the same

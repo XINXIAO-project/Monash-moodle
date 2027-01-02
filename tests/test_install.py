@@ -202,7 +202,7 @@ def test_windows_icons_get_the_new_name(places, monkeypatch):
     other.write_bytes(desktop.read_bytes())
     with monkeypatch.context() as m:                                                # 同名的，但打开的是另一份数据
         m.setattr(shortcut, "HOME", places / "trial")
-        shortcut._link(english, ["python"], places / "trial" / "pet.ico")
+        shortcut._link(english, ["python", "-m", "woban.pet"], places / "trial" / "pet.ico")
     before = {p.name: p.read_bytes() for p in desktop.parent.iterdir()}
     menu.unlink()                                                                   # 用户删掉了的，不放回来
     RENAME()
@@ -212,9 +212,10 @@ def test_windows_icons_get_the_new_name(places, monkeypatch):
     RENAME()
     assert {p.name: p.read_bytes() for p in desktop.parent.iterdir()} == after
     new = desktop.with_name("安伴.lnk")
-    desktop.write_bytes(b"older " + str(shortcut.HOME).encode("utf-16-le"))         # 两个名字都有：谁也不盖掉谁
+    shortcut._link(desktop, ["python", "-m", "woban.pet"], shortcut.HOME / "pet.ico")  # 两个名字都有，谁也不盖掉谁
+    older = desktop.read_bytes()
     RENAME()
-    assert new.read_bytes() == after["安伴.lnk"] and desktop.read_bytes().startswith(b"older ")
+    assert new.read_bytes() == after["安伴.lnk"] and desktop.read_bytes() == older
     with monkeypatch.context() as m:
         written = []
         m.setattr(shortcut, "_link", lambda path, cmd, icon: written.append(path))
@@ -253,6 +254,7 @@ def test_mac_and_linux_icons_get_the_new_name(tmp_path, monkeypatch):
     assert not app.exists() and inside(new) == (about | {"CFBundleName": "安伴"}, files) and new.stat().st_mtime > 0
     assert plistlib.loads(foreign.read_bytes()) == {"CFBundleIdentifier": "com.example.other"}
     assert shortcut.remove() and not new.exists()
+    assert plistlib.loads(foreign.read_bytes()) == {"CFBundleIdentifier": "com.example.other"}
 
     monkeypatch.setattr(shortcut, "_platform", lambda: "other")
     with before_the_new_name():

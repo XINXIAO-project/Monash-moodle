@@ -14,7 +14,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from . import edlib
-from .local_state import atomic_write, file_lock
+from .local_state import atomic_write, file_lock, read_text
 from .timestamps import parse_iso
 
 
@@ -349,11 +349,12 @@ def _cursor_file():
 
 
 def _cursors() -> dict:
+    """有这份记录却读不出来就报错：当成空的接着一存，别处看到了哪里就都忘了。"""
     try:
-        data = json.loads(_cursor_file().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        data = json.loads(read_text(_cursor_file()))
+    except (FileNotFoundError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def read_cursor(name: str) -> str | None:

@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
+
+T = TypeVar("T")
 
 
 @contextlib.contextmanager
@@ -48,16 +54,34 @@ def atomic_write(path: Path, text: str, *, newline: str | None = None) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
             f.write(text)
-        _replace(tmp, path)
+            f.flush()
+            os.fsync(f.fileno())          # 先真正写进硬盘再换上去，不然正好断电的话，换上的是一个空文件
+        patiently(lambda: os.replace(tmp, path))
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def _replace(tmp: Path, path: Path) -> None:
-    """换上写好的这一份。Windows 上杀毒、备份或同步盘正读着旧的那份时会拒绝，过一会儿就好，不然这次要记的就丢了。"""
+def read_text(path: Path, encoding: str = "utf-8") -> str:
+    """读一份记着的东西。正被别的程序占着就等一下：当成没有的话，下次一存，原来记着的就真没了。"""
+    return patiently(lambda: path.read_text(encoding=encoding))
+
+
+def once(make: Callable[[], T]) -> Callable[[], T]:
+    """第一次用到才做，以后一直用那一份。几个线程同时来要也只做一份，functools.cache 会让它们各做各的。"""
+    lock, kept = threading.Lock(), functools.cache(make)
+
+    @functools.wraps(make)
+    def get() -> T:
+        with lock:
+            return kept()
+    return get
+
+
+def patiently(do: Callable[[], T]) -> T:
+    """Windows 上杀毒、备份或同步盘正占着一个文件的时候，读它、换它、删它都会被拒绝，过一会儿就好。"""
     for wait in (0.05, 0.1, 0.2, 0.4):
         try:
-            return os.replace(tmp, path)
+            return do()
         except PermissionError:
             time.sleep(wait)
-    os.replace(tmp, path)
+    return do()

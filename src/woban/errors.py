@@ -61,6 +61,8 @@ def recent(count: int = 3) -> str:
         text = LOG.read_bytes()[-LIMIT:].decode("utf-8", "replace").replace("\r\n", "\n")
     except OSError:
         return ""
+    from .doctor import scrub, without_home
+    text = without_home(scrub(text))              # 以前的版本记下的，那时遮得没有现在全
     return "\n\n".join([MARK + x.strip() for x in ("\n" + text).split("\n" + MARK)[1:]][-count:])
 
 

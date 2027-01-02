@@ -8,6 +8,8 @@ import stat
 import sys
 from pathlib import Path
 
+from .local_state import read_text
+
 
 def _base() -> Path:
     if sys.platform == "darwin":
@@ -26,7 +28,7 @@ def resolve_home(environ=os.environ, location_file: Path = LOCATION_FILE, defaul
     if environ.get("WOBAN_HOME"):
         return Path(environ["WOBAN_HOME"])
     try:
-        home = Path(json.loads(location_file.read_text(encoding="utf-8"))["home"]).expanduser()
+        home = Path(json.loads(read_text(location_file))["home"]).expanduser()
     except (OSError, ValueError, KeyError, TypeError):
         return default
     return home if home.is_absolute() else default

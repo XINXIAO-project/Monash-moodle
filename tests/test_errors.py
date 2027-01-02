@@ -41,6 +41,12 @@ def test_an_error_is_noted_once_and_without_tokens(log):
     assert "in fail" in errors.recent()
 
 
+def test_what_an_older_version_noted_is_cleaned_when_shown(log):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text('== 1\nread file "C:/Users/zhang/tk.tcl" for zhang@example.edu\n', encoding="utf-8")
+    assert "zhang" not in errors.recent() and "tk.tcl" in errors.recent()
+
+
 def test_the_record_stays_small_and_recent_shows_the_newest(log, monkeypatch):
     log.parent.mkdir()
     log.write_bytes(b"== old\n" + b"x\n" * errors.LIMIT)

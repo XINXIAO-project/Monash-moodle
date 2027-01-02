@@ -8,6 +8,18 @@ What is done and what is left, in one place. Details of each release are in [CHA
 
 - [ ] Rename the Google app from 窝伴 Woban to 安伴 Anban in the Google Cloud console, then change the sentence about its name in [PRIVACY.md](PRIVACY.md). Not at once: 1.0.0 tells people to stop at any other name ([0015](docs/adr/0015-anban.md)) / 到 Google Cloud 后台把应用名从“窝伴 Woban”改成“安伴 Anban”，再改 [PRIVACY.md](PRIVACY.md) 里说到这个名字的那一句。不能马上改：还在用 1.0.0 的人会看到“写的是别的名字就不要继续”
 
+## Fixed in 1.0.7 / 1.0.7 已修复
+
+- [x] One error no longer stops the pet for good / 出一次意外，桌宠不会再停在那里不动、不提醒、也退不出
+- [x] Reminders that nobody could see are said again / 被别的话盖掉、被全屏挡住、说的时候电脑前没有人的提醒，过后再说一遍
+- [x] Name, look, settings, sign-ins and sync record survive a busy file and a power cut / 文件正被杀毒或备份软件占着，或者突然断电，名字、形象、设置、登录和同步记录都不会丢
+- [x] The pet stays where a monitor shows it, and its card on one monitor / 几个显示器不一样大时，桌宠不会跑到照不到的角落，卡片不会横跨两个屏幕
+- [x] System certificates are read when needed, and once / 系统证书用到时才读，只读一次，打开和读邮件都快一点
+- [x] Two clicks on Sync at the same moment start it once; no request to sign in while offline / 同时点两处“同步”只开一个；没连上网的时候不再叫人重新登录
+- [x] The detailed report hides the user name in every spelling of a path, and email addresses / 详细报告里，各种写法的路径都不再露出电脑的用户名，邮箱也遮住
+- [x] Other programs' icons and start-up entries with the same name are never replaced or deleted / 别的程序的图标和开机启动项就算同名，也不会被盖掉或删掉
+- [x] Package metadata lists only `LICENSE`; `check_dist.py` compares names, versions and licenses exactly / 安装包的许可证清单里只剩 `LICENSE`，发布前的检查逐项核对名字、版本和许可证
+
 ## Done in 1.0.6 / 1.0.6 已完成
 
 - [x] A new name: Anban ([0015](docs/adr/0015-anban.md)). Old icons and the start-up entry change their name by themselves / 改名叫安伴，原来的图标和开机启动项自己换名字
@@ -60,6 +72,7 @@ What is done and what is left, in one place. Details of each release are in [CHA
 - [ ] Whether the university leaves out Okta Verify once it remembers the computer. This shows at the second sign-in with 1.0.4 / 学校记住这台电脑以后，登录还要不要 Okta Verify，用 1.0.4 第二次登录时才看得到
 - [ ] Whether a new icon shows at once on a real Mac, on Linux and on the Windows taskbar. On the Windows desktop it does / 换了形象以后，Mac、Linux 和 Windows 任务栏上的图标是不是马上就变。Windows 桌面上的试过，会变
 - [ ] Whether old icons get the new name on a real Mac and on Linux. On Windows they do / Mac 和 Linux 上，原来的图标是不是会自己改名。Windows 上试过，会改
+- [ ] On a real Mac, reminders that come again when you are back at the computer. Linux does not tell the pet whether somebody is there / 在真的 Mac 上，人回到电脑前，没看见的提醒会不会再说一遍。Linux 上桌宠问不到有没有人在
 - [ ] Checking in to a real class from the window, by a student who is there / 真的上课时在窗口里签到一次
 - [ ] Installing on Windows 11 with Smart App Control switched on / 在开着“智能应用控制”的 Windows 11 上安装
 

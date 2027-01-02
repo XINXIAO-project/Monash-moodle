@@ -142,7 +142,7 @@ def test_interrupted_download_leaves_no_partial_file(tmp_path, monkeypatch):
         fresh = Broken(b"x" * 100)
         fresh.headers = resp.headers
         return fresh
-    monkeypatch.setattr(moodlelib._opener, "open", open_response)
+    monkeypatch.setattr(moodlelib._opener(), "open", open_response)
     monkeypatch.setattr(moodlelib.time, "sleep", lambda _: None)
     client = moodlelib.MoodleClient(jar={"MoodleSession": "x"}, persist=False)
     with pytest.raises(ConnectionResetError):

@@ -19,7 +19,9 @@ from typing import Any
 
 from . import pet, pet_art
 from .desk_pages import NAMES, OLD_NAMES
+from .home import is_directory_link
 from .keepalive_service import _platform, system_lang, windowless
+from .local_state import patiently
 from .paths import HOME
 
 APP_ID = "io.github.xinxiao-project.woban"        # macOS 上认得出哪个 .app 是我们的
@@ -156,7 +158,10 @@ def _redraw_app(path: Path, look: str) -> None:
     if about.get("CFBundleIdentifier") != APP_ID or about.get("CFBundleIconFile") == name:
         return
     folder.mkdir(exist_ok=True)
-    (folder / f"{name}.icns").write_bytes(picture)
+    target = folder / f"{name}.icns"
+    if is_directory_link(target):
+        return
+    target.write_bytes(picture)
     info.write_bytes(plistlib.dumps({**about, "CFBundleIconFile": name}))
     for old in folder.glob("*.icns"):
         if old.stem != name:
@@ -199,9 +204,65 @@ def wear(look: str) -> None:
     kind, redraw = {"windows": ("*.lnk", _redraw_link), "mac": ("*.app", _redraw_app)}.get(_platform(), ("*.desktop", _redraw_entry))
     for path in [path for folder in _around() for path in folder.glob(kind)]:
         try:
-            redraw(path, look)
+            if _ours(path):
+                redraw(path, look)
         except Exception:  # noqa: BLE001  这一个不让改，或者坏了：别的照样换
             pass
+
+
+def _plist_matches(path: Path, key: str, value: str) -> bool:
+    import plistlib
+    from xml.parsers.expat import ExpatError
+    try:
+        if is_directory_link(path) or not path.is_file():
+            return False
+        data = plistlib.loads(path.read_bytes())
+        return isinstance(data, dict) and data.get(key) == value
+    except (OSError, ValueError, TypeError, plistlib.InvalidFileException, ExpatError):
+        return False
+
+
+# 命令可能在系统的快捷方式或 pythonw 的启动参数里。模块名要完整匹配。
+_RUNS_PET = re.compile(rb"""(?:^|[\s'"])-m[\s'",]+woban\.pet(?:[\s'"]|$)""")
+
+
+def _ours(path: Path) -> bool:
+    """只凭名字认不出是谁的图标。旧版也有相同的应用标识或启动命令，搬过位置后仍然认得。"""
+    try:
+        if is_directory_link(path):
+            return False
+        system = _platform()
+        if system == "mac":
+            contents = path / "Contents"
+            if any(is_directory_link(contents / name) for name in ("", "Resources", "MacOS", "MacOS/monash-pet")):
+                return False
+            return _plist_matches(contents / "Info.plist", "CFBundleIdentifier", APP_ID)
+        if not path.is_file():
+            return False
+        with patiently(lambda: path.open("rb")) as stream:
+            data = stream.read(1024 * 1024)
+        if system == "windows":
+            if _RUNS_PET.search(data):            # 非 Unicode 的快捷方式
+                return True
+            names = ("woban.pet", str(HOME / "pet.ico"), str(HOME / "icons") + os.sep)
+            if os.name != "nt" or not any(name.encode("utf-16-le") in data for name in names):
+                return False
+            # .lnk 用长度分隔字段，搬过数据的按启动参数认。借用了图标的别的软件，工作目录也要核对。
+            text = ctypes.create_unicode_buffer(32768)
+            size = ctypes.c_int(len(text))
+            with _shell_link() as (call, link, file):
+                call(file, 5, ctypes.c_wchar_p(str(path)), ctypes.c_int(0))  # Load，只读
+                call(link, 10, text, size)                                  # GetArguments
+                if _RUNS_PET.search(text.value.encode("utf-8")):
+                    return True
+                call(link, 8, text, size)                                   # GetWorkingDirectory
+                if Path(text.value) != HOME:
+                    return False
+                call(link, 16, text, size, ctypes.byref(ctypes.c_int()))    # GetIconLocation
+                return _drawn_here(text.value)
+        return any(line.startswith(b"Exec=") and _RUNS_PET.search(line) for line in data.splitlines())
+    except OSError:
+        return False
 
 
 def _make(path: Path, name: str) -> None:
@@ -217,10 +278,14 @@ def _make(path: Path, name: str) -> None:
 def add() -> list[Path]:
     """放好图标，返回放在了哪里。再运行一次会更新成现在的安装位置。"""
     name = NAMES[system_lang()]
+    targets = places(name)
+    for path in targets:                          # 先检查全部位置，再动原来还能用的图标
+        if os.path.lexists(path) and not _ours(path):
+            raise FileExistsError(f"{path.name} 已被占用，保留原文件")
     remove()                                      # 换过系统语言的话，别留下两个
-    for path in places(name):
+    for path in targets:
         _make(path, name)
-    return places(name)
+    return targets
 
 
 def _rename(path: Path, new: Path) -> None:
@@ -228,10 +293,10 @@ def _rename(path: Path, new: Path) -> None:
 
     Linux 上名字写在文件里面，文件名不变，path 和 new 是同一个。
     """
-    if not path.exists():
+    if not _ours(path):
         return
     if _platform() == "windows":
-        if not new.exists() and str(HOME).encode("utf-16-le") in path.read_bytes():
+        if not os.path.lexists(new) and str(HOME).encode("utf-16-le") in path.read_bytes():
             path.rename(new)
     elif _platform() == "mac":
         import plistlib
@@ -239,7 +304,7 @@ def _rename(path: Path, new: Path) -> None:
         from . import startup
         info = path / "Contents" / "Info.plist"
         about = plistlib.loads(info.read_bytes())
-        if not new.exists() and not startup._elsewhere() and about.get("CFBundleIdentifier") == APP_ID:
+        if not os.path.lexists(new) and not startup._elsewhere() and about.get("CFBundleIdentifier") == APP_ID:
             info.write_bytes(plistlib.dumps({**about, "CFBundleName": new.stem}))
             path.rename(new)
             os.utime(new)
@@ -264,7 +329,7 @@ def rename() -> None:
 
 def _found() -> dict[Path, str]:
     """放着的图标，和它们叫的名字。程序以前的名字也认得。"""
-    return {path: name for name in (*OLD_NAMES.values(), *NAMES.values()) for path in places(name) if path.exists()}
+    return {path: name for name in (*OLD_NAMES.values(), *NAMES.values()) for path in places(name) if _ours(path)}
 
 
 def renew() -> None:
@@ -288,7 +353,10 @@ def remove() -> bool:
     import shutil
     found = _found()
     for path in found:
-        shutil.rmtree(path) if path.is_dir() else path.unlink()
+        if _platform() == "mac":                 # 只有核对过标识的 .app 是目录
+            shutil.rmtree(path)
+        else:
+            path.unlink()
     return bool(found)
 
 

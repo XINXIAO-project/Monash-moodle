@@ -186,3 +186,13 @@ def test_materials_mode_cannot_recover_personal_sessions(session, monkeypatch):
         S.maintain()
     with pytest.raises(PermissionError):
         S.renew()
+
+
+def test_a_broken_file_does_not_block_attendance_for_good(session, monkeypatch):
+    """Half-written or empty JSON: read the records again, sign in again."""
+    monkeypatch.setattr(H, 'STATE_FILE', session / 'application.json')
+    for path in (A.CACHE_FILE, attendance_auto.SESSION_FILE, H.STATE_FILE):
+        path.write_bytes(bytes(40))
+    assert A._load()['records'] == [] and attendance_auto._load() == {}
+    with pytest.raises(A.AttendanceAuthError):
+        H._state()

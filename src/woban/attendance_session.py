@@ -11,6 +11,7 @@ from datetime import datetime
 
 from . import attendance as A, paths
 from .browser_login import okta_since
+from .local_state import read_text
 from .paths import DATA_DIR, load_settings, write_secret
 
 STATUS_FILE = DATA_DIR / 'attendance' / 'authentication.json'
@@ -19,7 +20,7 @@ COOLDOWN = 3600          # 要本人登录以后，这么多秒内不再试；�
 
 def read_status():
     try:
-        data = json.loads(STATUS_FILE.read_text(encoding='utf-8'))
+        data = json.loads(read_text(STATUS_FILE))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

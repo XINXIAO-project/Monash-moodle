@@ -20,6 +20,7 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from . import htmldom, moodlelib
+from .local_state import read_text
 from .moodlelib import BASE_URL, HOST, MoodleAuthError, MoodleClient, MoodleRefused, filename_from, is_attachment
 from .paths import SECRETS_DIR, write_secret, page_timezone
 from .syncer import clean, course_code, safe_name
@@ -140,7 +141,7 @@ CALENDAR_URL_FILE = SECRETS_DIR / "calendar-url"
 
 def load_calendar_url() -> str | None:
     try:
-        url = CALENDAR_URL_FILE.read_text(encoding="utf-8").strip()
+        url = read_text(CALENDAR_URL_FILE).strip()
     except OSError:
         return None
     return url or None

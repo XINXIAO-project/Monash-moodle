@@ -235,7 +235,7 @@ def load_cache() -> dict[str, Any] | None:
     if not cache_file.is_file():
         return None
     try:
-        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        data = json.loads(local_state.read_text(cache_file, encoding="utf-8"))
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None

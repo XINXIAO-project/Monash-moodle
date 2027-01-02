@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import browser_login, moodlelib
 from .browser_login import find_browser
-from .local_state import atomic_write, file_lock
+from .local_state import atomic_write, file_lock, read_text
 from .paths import HOME, ensure_private_dir, load_settings
 
 KEPT = "woban.json"              # 放在窗口的目录里：上次放进去的是哪几个网站的登录，只有指纹，没有内容
@@ -55,7 +55,7 @@ def logins() -> dict[str, list[dict]]:
     if settings.get("attendance_enabled"):
         from . import attendance, attendance_session
         with contextlib.suppress(OSError, ValueError):
-            state = json.loads(attendance.STATE_FILE.read_text(encoding="utf-8"))
+            state = json.loads(read_text(attendance.STATE_FILE))
             if state["cookies"] and attendance_session.read_status().get("status") != "needs_login":
                 got[_host(attendance.ORIGIN)] = [_cookie(attendance.ORIGIN, c["name"], c["value"]) for c in state["cookies"]]
     return got
@@ -118,7 +118,7 @@ def _running(folder: Path) -> bool:
 
 def _kept(folder: Path) -> dict[str, dict]:
     try:
-        got = json.loads((folder / KEPT).read_text(encoding="utf-8"))
+        got = json.loads(read_text(folder / KEPT))
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}

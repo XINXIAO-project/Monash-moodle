@@ -25,6 +25,7 @@ from http.cookies import CookieError, SimpleCookie
 
 from . import htmldom
 from .attendance import LOGIN_CLUE, ORIGIN, STATE_FILE, AttendanceAuthError, CACHE_FILE
+from .local_state import read_text
 from .paths import ensure_private_dir, write_secret
 
 UNITS = ORIGIN + "/student/Units.aspx"
@@ -52,9 +53,10 @@ def portal_lock(timeout=2):
 
 
 def _state() -> dict:
-    if not STATE_FILE.is_file():
-        raise AttendanceAuthError("Attendance is not logged in; run monash attendance login")
-    return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    try:
+        return json.loads(read_text(STATE_FILE))
+    except (FileNotFoundError, ValueError):             # 没登录过；或者文件坏了，那就重新登录一次
+        raise AttendanceAuthError("Attendance is not logged in; run monash attendance login") from None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

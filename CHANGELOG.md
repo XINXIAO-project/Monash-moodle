@@ -2,6 +2,18 @@
 
 Version numbers follow `__version__` in `src/woban/__init__.py`: patch for bug fixes, minor for new features.
 
+## 1.0.7
+
+- The [desktop pet](docs/adr/0008-the-pet-is-the-app.md) keeps going after an unexpected error. Before, one bad moment could stop it for good, for example when another program was using a small file the pet wanted to read: it stayed on the desktop, but it no longer moved, reminded you or reacted to its icon.
+- A reminder nobody could see is said again: when another message replaced it right away, when a full-screen app hid it, or when nobody had touched the mouse or keyboard since before it appeared. Then the pet waits until you are back (Windows and macOS).
+- The name and look of the pet, your settings, the OnTrack sign-in that renews itself and the record of the last sync no longer get lost when an antivirus, backup or cloud program is using the file at that moment, or when the power fails while it is being saved.
+- With several monitors of different sizes, the pet no longer ends up in a corner that no monitor shows, and its card stays on one monitor.
+- Anban starts a little faster and reads mail faster. The certificates of the system are now read when the first request needs them, and only once.
+- Clicking **Sync** in the window and on the pet at the same moment starts it only once. Before your computer is online, the window no longer asks you to sign in.
+- The detailed report on the check page, what `monash doctor` prints and what an AI app gets from it now leave out your user name however a path is written, and every email address.
+- Anban checks which desktop icons and start-up entries belong to it before it replaces or removes them. Other apps, folders and shortcuts with the same name are left alone, also when you uninstall.
+- The package lists only `LICENSE` as its license. Before, it listed `notice.json` too.
+
 ## 1.0.6
 
 - **Woban is now called Anban**, 安伴 in Chinese ([ADR 0015](docs/adr/0015-anban.md)). Icons on the desktop, in the Start menu, in Applications on macOS and in the app list on Linux get the new name when the pet first starts, and so does the entry that starts it with the computer. Your data, sign-ins and settings stay as they are, and the `monash` and `woban` commands still work. An icon that you renamed yourself or pinned to the taskbar keeps its name.

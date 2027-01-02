@@ -13,6 +13,7 @@ macOS 用 launchd 的 StartInterval 定时跑一次续期命令，Windows 用任
 """
 from __future__ import annotations
 
+import html
 import os
 import re
 import subprocess
@@ -20,7 +21,6 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from . import jobs
 from .moodlelib import MoodleAuthError, now_iso
@@ -198,7 +198,7 @@ def plist_path() -> Path:
 
 
 def build_plist(cmd: list[str], minutes: int) -> str:
-    args = "\n".join(f"    <string>{escape(a)}</string>" for a in cmd)
+    args = "\n".join(f"    <string>{html.escape(a, quote=False)}</string>" for a in cmd)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -265,8 +265,8 @@ def build_task_xml(cmd: list[str], minutes: int, start: datetime | None = None) 
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{escape(cmd[0])}</Command>
-      <Arguments>{escape(args)}</Arguments>
+      <Command>{html.escape(cmd[0], quote=False)}</Command>
+      <Arguments>{html.escape(args, quote=False)}</Arguments>
     </Exec>
   </Actions>
 </Task>

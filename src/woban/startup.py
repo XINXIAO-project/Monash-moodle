@@ -138,12 +138,18 @@ def _copy_switch(path: Path, new: Path) -> None:
         pass
 
 
+def _ours(path: Path) -> bool:
+    if _platform() == "mac":
+        return shortcut._plist_matches(path, "Label", path.stem)
+    return shortcut._ours(path)
+
+
 def _rename() -> None:
     """启动项还叫程序以前的名字的，换成现在的。苹果上的文件名里没有这个名字。"""
     here = places()
     if _platform() == "windows":
         for path, new in zip(here[len(NAMES):], here):
-            if path.exists() and not new.exists():
+            if _ours(path) and not os.path.lexists(new):
                 _copy_switch(path, new)
                 path.rename(new)
                 _forget_switch(path)
@@ -155,7 +161,7 @@ def _rename() -> None:
 
 def is_on() -> bool:
     try:
-        return any(path.exists() and not _switched_off(path) for path in places())
+        return any(_ours(path) and not _switched_off(path) for path in places())
     except OSError:
         return False
 
@@ -165,6 +171,10 @@ def turn(on: bool) -> str:
     here = places()
     try:
         for path in here:
+            if os.path.lexists(path) and not _ours(path):
+                if on and path == here[0]:
+                    return "start_failed"
+                continue
             if path != here[0] or not on:
                 path.unlink(missing_ok=True)
             if _platform() == "windows":
@@ -196,7 +206,7 @@ def refresh() -> None:
         if not _elsewhere():
             shortcut.renew()
         for path in places():
-            if path.exists() and not (_platform() == "other" and _switched_off(path)):
+            if _ours(path) and not (_platform() == "other" and _switched_off(path)):
                 _write(path)
         MADE.parent.mkdir(parents=True, exist_ok=True)
         MADE.write_text(now, encoding="utf-8")

@@ -15,6 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import paths
+from .local_state import read_text
 from .paths import DATA_DIR, SECRETS_DIR, ensure_private_dir, write_secret
 from .update_check import package_spec
 
@@ -170,8 +171,8 @@ def _dates(days):
 
 def _load():
     try:
-        return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        return json.loads(read_text(CACHE_FILE))
+    except (FileNotFoundError, ValueError):             # unreadable JSON must not block every later read
         return {"records": [], "last_success": None, "scanned_dates": []}
 
 

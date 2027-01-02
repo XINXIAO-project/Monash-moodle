@@ -23,6 +23,7 @@ from email.message import Message
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .local_state import once, read_text
 from .paths import DATA_DIR, FILES_DIR, SECRETS_DIR, write_secret  # noqa: F401  FILES_DIR 给 syncer 等模块用
 
 BASE_URL = os.environ.get("MOODLE_BASE_URL", "https://learning.monash.edu").rstrip("/")
@@ -106,10 +107,11 @@ def parse_cookie_input(text: str) -> dict[str, str]:
 def load_cookies() -> dict[str, str]:
     if not COOKIE_FILE.exists():
         raise MoodleAuthError(f"还没登录 Moodle，先运行 `{LOGIN_HINT}`")
+    text = read_text(COOKIE_FILE)
     try:
-        jar = json.loads(COOKIE_FILE.read_text(encoding="utf-8"))
+        jar = json.loads(text)
     except json.JSONDecodeError:
-        jar = parse_cookie_input(COOKIE_FILE.read_text(encoding="utf-8"))
+        jar = parse_cookie_input(text)
     if not any(k.startswith("MoodleSession") for k in jar):
         raise MoodleAuthError(f"{COOKIE_FILE} 里没有 MoodleSession")
     return jar
@@ -136,7 +138,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(_NoRedirect)
+@once
+def _opener() -> urllib.request.OpenerDirector:
+    """发第一个请求时才建，以后一直用它：建的时候要把系统里的证书全读一遍，约 0.1 秒，打开桌宠不该等这个。"""
+    return urllib.request.build_opener(_NoRedirect)
 
 
 @dataclass
@@ -197,7 +202,7 @@ class MoodleClient:
         if parts.hostname == HOST and parts.scheme == BASE_SCHEME:
             req.add_unredirected_header("Cookie", "; ".join(f"{k}={v}" for k, v in self.jar.items()))
         try:
-            resp = _opener.open(req, timeout=60)
+            resp = _opener().open(req, timeout=60)
         except urllib.error.HTTPError as e:
             resp = e
         status = resp.status if hasattr(resp, "status") else resp.code

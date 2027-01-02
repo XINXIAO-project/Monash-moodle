@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 
 from .home import DEFAULT_HOME as DEFAULT_HOME, LOCATION_FILE as LOCATION_FILE, resolve_home
+from .local_state import atomic_write, file_lock, read_text
 
 PROFILE = os.environ.get("WOBAN_PROFILE") or None
 if PROFILE == "default":
@@ -110,15 +111,19 @@ def _env_value(key: str, default):
 
 
 def _stored_settings() -> dict:
+    """settings.json 里写着的。没有这个文件、写坏了，都算什么也没写；有却读不出来就报错，免得接着一存，把别的设置都冲掉。"""
     try:
-        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        data = json.loads(read_text(SETTINGS_FILE, "utf-8-sig"))
+    except (FileNotFoundError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def load_settings() -> dict:
-    saved = _stored_settings()
+    try:
+        saved = _stored_settings()
+    except OSError:
+        saved = {}
     out = {**DEFAULTS, **saved}
     for key, default in DEFAULTS.items():
         if key in saved and type(default) in (int, float):
@@ -167,12 +172,10 @@ def ensure_private_dir(path: Path) -> None:
 def write_secret(path: Path, text: str) -> None:
     """原子写入、只有自己能读（Windows 上 chmod 不起作用，但目录本来就在用户自己的目录下）。"""
     ensure_private_dir(path.parent)
-    from .local_state import atomic_write
     atomic_write(path, text)
 
 
 def save_settings(values: dict) -> None:
-    from .local_state import atomic_write, file_lock
     with file_lock(SETTINGS_FILE.with_suffix(".lock")):
         cur = _stored_settings()
         cur.update(values)

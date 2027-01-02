@@ -336,6 +336,7 @@ def test_the_window_has_room_around_the_pet_on_every_side_of_the_screen(p, monke
     asked, move = [], p.root.geometry
     monkeypatch.setattr(p.root, "geometry", lambda text: (asked.append(text), move(text)))
     monkeypatch.setattr(p, "area", lambda: (-2000, -1000, 5000, 3000))
+    monkeypatch.setattr(pet, "screen_at", lambda x, y: None)
     for x, y in ((300, 400), (0, 0), (-1500, 50), (200, -700)):
         p.place(x, y)
         p.root.update()

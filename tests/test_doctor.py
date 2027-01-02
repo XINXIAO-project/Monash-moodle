@@ -1,6 +1,9 @@
 """monash doctor：每项独立、给出修法、不泄露凭据、一项崩了不影响别的。"""
 import json
+import time
 from pathlib import Path
+
+import pytest
 
 from woban import claude_setup, doctor, jobs
 from woban.moodlelib import MoodleAuthError
@@ -56,6 +59,43 @@ def test_the_report_names_nobody(monkeypatch):
     assert str(Path.home()) not in said and json.dumps(str(Path.home()))[1:-1] not in said and said.count("~") == 2
 
 
+@pytest.mark.parametrize("address", [
+    "sample.user@example.edu", "sample.user%40example.edu", "sample.user.o'neil@example.edu", "sample.user.o’neil%40example.edu",
+])
+def test_the_report_hides_mail_in_the_course_folder(monkeypatch, address):
+    """云盘的文件夹名可能是邮箱。课件路径和改过的设置里各有一份。"""
+    folder = f"D:/Cloud/{address}/FIT0000"
+    monkeypatch.setenv("WOBAN_FILES_DIR", folder)
+    monkeypatch.setattr(doctor, "FILES_DIR", Path(folder))
+    monkeypatch.setattr(doctor, "CHECKS", [doctor.check_settings])
+    shown = doctor.render(doctor.run())
+    assert "sample.user" not in shown and "example.edu" not in shown
+    assert "files_dir" in shown and shown.count("FIT0000") == 2
+
+
+def test_json_and_mcp_hide_private_paths_in_details_and_fixes(tmp_path, monkeypatch, capsys):
+    """JSON 和本地 MCP 直接用检查结果，没有经过 render。修法里也有路径。"""
+    from woban import cli, mcp_server
+
+    home = tmp_path / "demo-user"
+    folder = home / "sample.user@example.edu"
+    folder.mkdir(parents=True)
+    log = folder / "mcp.log"
+    log.write_text("Error: offline\n", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(doctor, "FILES_DIR", folder / "FIT0000")
+    monkeypatch.setattr(doctor, "LOG_FILE", log)
+    monkeypatch.setattr(doctor, "CHECKS", [doctor.check_settings, doctor.check_mcp_log])
+
+    cli.cmd_doctor(cli.build_parser().parse_args(["doctor", "--json"]))
+    for report in (json.loads(capsys.readouterr().out), mcp_server.t_status({"full": True})):
+        settings, errors = report["checks"]
+        assert "FIT0000" in settings["detail"] and "mcp.log" in errors["fix"]
+        assert errors["status"] == doctor.WARN and "offline" in errors["detail"]
+        for text in (settings["detail"], errors["fix"]):
+            assert "~" in text and "demo-user" not in text and "sample.user" not in text and "example.edu" not in text
+
+
 def test_the_pet_counts_as_staying_signed_in(monkeypatch):
     from woban import keepalive_service as K, pet
     monkeypatch.setattr(K, "supported", lambda: True)
@@ -107,3 +147,70 @@ def test_sync_check_falls_back_to_the_moodle_db(tmp_path, monkeypatch):
     con.close()
     r = doctor.check_sync()
     assert r["status"] == doctor.OK and "0 小时前" in r["detail"]
+
+
+@pytest.mark.parametrize("home, said", [
+    (r"C:\Users\Zhang San", (r'File "C:\Users\Zhang San\AppData\x.py"', 'read file "C:/Users/Zhang San/AppData/tk.tcl"', r"c:\users\zhang san\x", '"C:\\\\Users\\\\Zhang San\\\\x"',
+                            "file:///C:/Users/Zhang%20San/x.db", r"C:\Users\ZHANGS~1\AppData\Local\Temp\x.tmp",
+                            "?path=C%3A%5CUsers%5CZhang%20San%5Cx.pdf", "?path=c%3a%2fusers%2fzhang+san%2fx.pdf&page=2")),
+    ("/Users/zhang", ("open '/Users/zhang/Library/x'", "file:///Users/zhang/x.db", "/Users/zhang")),
+    ("/home/zhang", ("cp: /home/zhang/x: denied", r"\\wsl$\Ubuntu\home\zhang\x", "?next=%2Fhome%2Fzhang%2Fx")),
+    (r"D:\me", (r"C:\Users\Li Zhang\file.pdf", r"'C:\Users\Li Zhang' is in use", r"C:\Users\Li  Zhang\file.pdf", r"C:\Users\One Two Three Four Zhang\file.pdf",
+               r"C:\Users\Sean O'Zhang\file.pdf", r"folder=C:\Users\Li Zhang", r"\\server\home\Li Zhang", "/home/li zhang\nnext line", "?path=C%3A%5CUsers%5CLi%20Zhang%5Cfile.pdf", r"C:\Users\zhang is not a folder", r"\\server\home\zhang\x.docx"))])
+def test_the_report_never_shows_whose_computer_it_is(monkeypatch, home, said):
+    """Tcl 报错时路径用正斜杠，数据库的地址是网址，Windows 还有短名字：哪种写法里都有用户名。这份东西会贴到公开的 Issues 里。"""
+    monkeypatch.setattr(doctor.Path, "home", lambda: home)
+    for text in said:
+        shown = doctor.without_home(doctor.scrub(text))
+        assert "zhang" not in shown.lower() and "~" in shown, shown
+
+
+def test_another_home_can_start_with_my_username(monkeypatch):
+    """本机叫 Li，别人的目录叫 Li Zhang。先缩写 Li 的话，报告和错误日志里就剩下了姓。"""
+    monkeypatch.setattr(Path, "home", lambda: r"C:\Users\Li")
+    for text in (r"C:\Users\Li Zhang\file.pdf", r"folder=C:\Users\Li  Zhang", "file:///C:/Users/Li%20Zhang/file.pdf",
+                 "?path=C%3A%5CUsers%5CLi%20Zhang%5Cfile.pdf", "?path=c%3a%2fusers%2fli+zhang%2ffile.pdf"):
+        shown = doctor.without_home(doctor.scrub(text))
+        assert "zhang" not in shown.lower() and "~" in shown
+
+
+def test_shortening_a_home_keeps_the_filename_and_covers_nested_homes(monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: "/home/students/zhang")
+    assert doctor.without_home("open /home/students/zhang/notes.pdf") == "open ~/notes.pdf"
+    monkeypatch.setattr(Path, "home", lambda: r"C:\Users\Li")
+    assert doctor.without_home("?path=C%3A%5CUsers%5CLi%5Cnotes.pdf&page=2") == "?path=~%5Cnotes.pdf&page=2"
+    assert doctor.without_home("?path=c%3a%2fusers%2fli+zhang%2fnotes.pdf") == "?path=~%2fnotes.pdf"
+
+
+def test_the_report_still_hides_standard_homes_if_home_is_unknown(monkeypatch):
+    def missing():
+        raise RuntimeError("Could not determine home directory")
+
+    monkeypatch.setattr(Path, "home", missing)
+    monkeypatch.setattr(doctor, "FILES_DIR", Path(r"C:\Users\Other Person\FIT0000"))
+    monkeypatch.setattr(doctor, "CHECKS", [doctor.check_settings])
+    detail = doctor.run()["checks"][0]["detail"]
+    assert "Other" not in detail and "Person" not in detail and r"~\FIT0000" in detail
+
+
+def test_only_folders_of_people_are_shortened(monkeypatch):
+    for text in ("https://learning.monash.edu/home/course", "D:/Monash/files/FIT2102/Week 1.pdf", "woban[gmail] @ git+https://github.com/XINXIAO-project/Monash-moodle@v1.0.6"):
+        for home in ("/", "/home/zhang", r"C:\Users\zhang"):
+            monkeypatch.setattr(doctor.Path, "home", lambda home=home: home)
+            assert doctor.without_home(doctor.scrub(text)) == text
+    monkeypatch.setattr(doctor.Path, "home", lambda: r"C:\Users\li")
+    assert doctor.without_home(r"C:\Users\lisa\x") == r"~\x"
+    assert doctor.without_home(r"open C:\Users\lisa\x failed") == r"open ~\x failed"                       # 别的话照样留着
+    for said in ("403: zhang.san0001@example.edu is not allowed", "/authorize?login_hint=zhang.san0001%40example.edu&state=1"):
+        assert "zhang" not in doctor.scrub(said) and "example" not in doctor.scrub(said)
+
+
+def test_a_very_long_word_does_not_keep_the_pet_waiting(monkeypatch):
+    """出错的经过里可能夹着很长一段数据。桌宠自己停下来遮这些，时间要是按长度的平方涨，它就卡住几十秒。"""
+    monkeypatch.setattr(doctor.Path, "home", lambda: "/Users/zhang")
+    began = time.perf_counter()
+    for piece in ("a", "Ab9_", "a.", "/", "\\", "%5C", "%40", "a%40b.", "/home/", "/home/a b "):
+        long = piece * (9_000 // len(piece))
+        shown = doctor.without_home(doctor.scrub(f"{long} {long}zhang@example.edu {long}/Users/zhang/x"))
+        assert "zhang" not in shown and shown.endswith("~/x")
+    assert time.perf_counter() - began < 5

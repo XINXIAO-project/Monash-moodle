@@ -365,17 +365,17 @@ def _export_target(dest: Path, code: str, arc: str) -> Path:
 
 def write_dir(p: Plan, dest: Path) -> dict:
     """只清理清单里且未经用户修改的旧文件；没有清单的旧导出不猜测归属。"""
-    from .local_state import atomic_write, file_lock
+    from .local_state import atomic_write, file_lock, read_text
     import shutil
     base = dest / p.code
     base.mkdir(parents=True, exist_ok=True)
     manifest = base / ".monash-export-manifest.json"
     with file_lock(base / ".monash-export.lock"):
         try:
-            old = json.loads(manifest.read_text(encoding="utf-8"))
+            old = json.loads(read_text(manifest))
             if not isinstance(old, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in old.items()):
                 old = {}
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):            # 有清单却读不出来就停下：当成没有的话，这次以后旧文件再也没人清理
             old = {}
         current, total = {}, 0
         for arc, item in p.entries:

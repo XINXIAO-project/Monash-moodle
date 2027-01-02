@@ -1,6 +1,6 @@
 {
-  "version": "1.0.6",
+  "version": "1.0.7",
   "important": false,
-  "zh": "窝伴改名叫安伴了。图标和窗口上的名字会自己换好，数据、登录和设置都不变。图标也会跟着你选的形象变。",
-  "en": "Woban is now called Anban. Icons and windows change by themselves, and your data and sign-ins stay. The icon now looks like your pet."
+  "zh": "安伴更稳了：出了小意外不会再停住，你没看见的提醒会再说一遍，名字和设置也不会丢。打开和读邮件都快了一点。",
+  "en": "Anban no longer gets stuck after a small error, repeats reminders you missed and keeps your settings safe. It also loads mail faster."
 }

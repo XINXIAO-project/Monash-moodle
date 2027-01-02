@@ -8,9 +8,11 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from functools import cached_property
 from pathlib import Path
 
 from . import gmail
+from .local_state import patiently, read_text
 from .moodlelib import get_state, now_iso
 from .paths import SECRETS_DIR, load_settings, write_secret
 from .update_check import package_spec
@@ -107,7 +109,7 @@ def status() -> dict:
     if not TOKEN_FILE.is_file():
         return {"已授权": False, "scope": []}
     try:
-        data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
+        data = json.loads(read_text(TOKEN_FILE))
         scopes = data.get("scopes", [])
         return {"已授权": bool(data.get("refresh_token")), "scope": scopes}
     except (ValueError, OSError):
@@ -119,7 +121,7 @@ def revoke_token(token_file: Path) -> None:
     if not token_file.is_file():
         return
     try:
-        data = json.loads(token_file.read_text(encoding="utf-8"))
+        data = json.loads(read_text(token_file))
         token = data.get("refresh_token") or data.get("token")
         if not token:
             return
@@ -151,13 +153,18 @@ class Client:
     def __init__(self, credentials=None):
         self.credentials = credentials
 
+    @cached_property
+    def opener(self) -> urllib.request.OpenerDirector:
+        """只建一次，见 gmail.Client.opener。"""
+        return urllib.request.build_opener(gmail._NoRedirect())
+
     def _credentials(self):
         if self.credentials is None:
             if not TOKEN_FILE.is_file():
                 raise GoogleError("还没授权 Google（monash google login）")
             _, Credentials, _ = _google()
             try:
-                self.credentials = Credentials.from_authorized_user_file(str(TOKEN_FILE))
+                self.credentials = patiently(lambda: Credentials.from_authorized_user_file(str(TOKEN_FILE)))
             except (ValueError, OSError):
                 raise GoogleError(AUTH_REASON) from None
         if not self.credentials.valid:
@@ -175,7 +182,7 @@ class Client:
         req = urllib.request.Request(API + endpoint + "?" + urllib.parse.urlencode(params))
         req.add_unredirected_header("Authorization", "Bearer " + self._credentials().token)
         try:
-            with urllib.request.build_opener(gmail._NoRedirect()).open(req, timeout=60) as resp:
+            with self.opener.open(req, timeout=60) as resp:
                 raw = resp.read(MAX_BYTES + 1)
                 if len(raw) > MAX_BYTES:
                     raise GoogleError("超出大小限制", True)

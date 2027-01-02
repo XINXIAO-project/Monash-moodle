@@ -1,6 +1,6 @@
 # Security design
 
-This page describes the protections in version 1.0.6 and the tests that check them. Names of functions
+This page describes the protections in version 1.0.7 and the tests that check them. Names of functions
 are given instead of line numbers, and `tests/test_our_own.py` fails when a test named here no longer
 exists. To report a problem, see [SECURITY.md](../SECURITY.md).
 
@@ -95,6 +95,7 @@ Tests in `tests/test_security.py`: `test_login_window_uses_its_own_private_profi
 - Windows ignores these modes. There the files are as private as `%LOCALAPPDATA%`, which belongs to the user.
 - Mail is not written to disk unless the student asks for a copy on the command line.
 - Named profile selection and cleanup check profile and session directories for symbolic links and Windows junctions. The profile list omits linked profiles and skips linked directories when counting bytes. Profile removal stops if a session is active or the session list changes during confirmation. Uninstall rechecks profiles and sign-in directories while waiting for windows to close, before revoking tokens or deleting local files.
+- Anban replaces or removes an icon or a start-up entry only if it opens Anban (on macOS, if it carries Anban's identifier). Another program's file, folder or link with the same name stays, also during an uninstall.
 - Calendar export refuses a symbolic link as the destination. It writes a private temporary file and replaces the destination only after a successful write.
 - Disabling Ed stops sync and account checks even if a token is still present. It hides Ed items from To do and excludes Ed from attendance lookups. The saved token and local library stay on the computer.
 
@@ -108,6 +109,9 @@ Tests: `tests/test_security.py::test_write_secret_is_owner_only_and_atomic`,
 `tests/test_profiles.py::test_profile_remove_rejects_symlink_to_default`,
 `tests/test_uninstall.py::test_new_window_during_uninstall_is_detected_before_revocation`,
 `tests/test_uninstall.py::test_uninstall_includes_profiles_created_while_waiting`,
+`tests/test_shortcut_ownership.py::test_an_unrelated_mac_app_survives_refresh_reinstall_and_removal`,
+`tests/test_shortcut_ownership.py::test_an_unrelated_shortcut_is_not_replaced`,
+`tests/test_shortcut_ownership.py::test_leave_unrelated_startup_entry_alone`,
 `tests/test_semester.py::test_ics_does_not_follow_symlink` (requires permission to create symbolic links),
 `tests/test_semester.py::test_ics_failed_generation_preserves_previous_calendar`,
 `tests/test_semester.py::test_ics_replaces_only_its_own_file`,
@@ -186,15 +190,24 @@ Tests: `tests/test_desk.py::test_buttons_only_work_from_our_own_page`,
 ## 7. Reports
 
 The report on the check page and `monash doctor` are made to be passed on. `doctor.scrub` removes
-tokens, cookies, session keys and calendar links from every error, also from a check that crashed. The
-report contains versions, unit codes, counts and dates. It does not name the student: not the account,
-and the home folder is written as `~`.
+tokens, cookies, session keys, calendar links and email addresses from every error, also from a check that
+crashed. The report contains versions, unit codes, counts and dates. It does not name the student: not the
+account, and the home folder is written as `~`, whichever way a program spelled its path. The details and
+the suggested fixes are cleaned before a report is returned, so the check page, the command line, its JSON
+output and the status that an AI app on this computer asks for all show the same.
 
 The pet has no terminal to print errors to, so it keeps them in `data/errors.log` on the same computer,
-through the same `scrub`. The report includes the last three.
+through the same `scrub`. The report includes the last three, cleaned once more, because an older version may
+have kept them.
 
 Tests: `tests/test_doctor.py::test_scrub_hides_credentials`,
 `tests/test_doctor.py::test_the_report_names_nobody`,
+`tests/test_doctor.py::test_the_report_never_shows_whose_computer_it_is`,
+`tests/test_doctor.py::test_another_home_can_start_with_my_username`,
+`tests/test_doctor.py::test_the_report_still_hides_standard_homes_if_home_is_unknown`,
+`tests/test_doctor.py::test_the_report_hides_mail_in_the_course_folder`,
+`tests/test_doctor.py::test_json_and_mcp_hide_private_paths_in_details_and_fixes`,
+`tests/test_errors.py::test_what_an_older_version_noted_is_cleaned_when_shown`,
 `tests/test_errors.py::test_an_error_is_noted_once_and_without_tokens`,
 `tests/test_doctor.py::test_mcp_log_surfaces_recent_errors_scrubbed`,
 `tests/test_security.py::test_scrub_also_hides_ed_token_headers`,

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from . import paths
-from .local_state import atomic_write
+from .local_state import atomic_write, read_text
 
 FOLDER_NAME = "Anban"
 LOW_SPACE = 5 * 1024 ** 3        # 剩余不到 5 GB 就建议换个盘
@@ -163,7 +163,7 @@ def _fix_saved_paths(src: Path, target: Path) -> bool:
                 ok = False
         status = home / "status.json"
         try:
-            data = json.loads(status.read_text(encoding="utf-8"))
+            data = json.loads(read_text(status))
             failures = data["index"]["failures"]
             for f in failures:
                 for old in olds:
@@ -180,7 +180,7 @@ def _fix_saved_paths(src: Path, target: Path) -> bool:
 def _fix_files_dir(settings_file: Path, src: Path, target: Path) -> None:
     """设置里自定义的课件目录如果在旧数据目录里面，跟着改到新位置。"""
     try:
-        data = json.loads(settings_file.read_text(encoding="utf-8"))
+        data = json.loads(read_text(settings_file))
     except (OSError, ValueError):
         return
     files_dir = data.get("files_dir")
@@ -191,7 +191,7 @@ def _fix_files_dir(settings_file: Path, src: Path, target: Path) -> None:
     except ValueError:
         return
     data["files_dir"] = str(target.resolve() / rel)
-    settings_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write(settings_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def ask(input_fn=input, print_fn=print) -> Path | None:

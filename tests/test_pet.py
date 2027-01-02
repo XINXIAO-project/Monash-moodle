@@ -139,8 +139,14 @@ def test_stop_when_not_running(capsys):
 def window(monkeypatch):
     if pet.problem():
         pytest.skip("No desktop")
+    pet.DATA_DIR.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(pet, "presenting", lambda: False)
+    monkeypatch.setattr(pet, "idle", lambda: 0.0)
     monkeypatch.setattr(A, "quiet_now", lambda now: False)
+
+    def failed(kind, value, trace):
+        raise value
+    monkeypatch.setattr(pet.errors, "note", failed)              # 桌宠自己记下来就接着走，测试里要看得见
     now = time.time()
     data = {"due": [{"id": 1, "course": "FIT2102", "activity": "Quiz", "kind": "due", "due_ts": now + 2 * H, "url": "https://example.edu"}],
             "possibly_missing": [{"cmid": 2, "course": None, "name": "Lab", "due_ts": None}], "notes": ["Moodle 会话失效"]}
@@ -280,6 +286,7 @@ def test_pet_stays_on_screen_and_hides_while_presenting(window):
 def test_the_place_survives_a_screen_that_comes_and_goes(window, monkeypatch):
     p, screens = window, [(0, 0, 4000, 2000)]
     monkeypatch.setattr(p, "area", lambda: screens[0])
+    monkeypatch.setattr(pet, "screen_at", lambda x, y: None)
 
     def look():
         p.step = 3
@@ -765,6 +772,228 @@ def test_pet_renews_in_the_background_only_when_nobody_is_needed(monkeypatch):
     monkeypatch.setattr(pet, "load_settings", lambda: {"auto_relogin": False})
     answers[:] = [expired]
     assert pet.fetch() is expired and tries == [1]
+
+
+def test_the_pet_is_never_in_a_corner_that_no_screen_shows(window, monkeypatch):
+    """两个显示器不一样高的时候，围着它们的那个长方形里有一角是谁也照不到的。"""
+    p, big, small, where = window, (0, 0, 2500, 2000), (2500, 0, 4000, 800), []
+    monkeypatch.setattr(p, "area", lambda: (0, 0, 4000, 2000))
+    monkeypatch.setattr(pet, "screen_at", lambda x, y: big if x < 2500 else small)
+    p.place(3000, 1500)
+    assert (p.x, p.y) == (3000, 800 - p.h)
+    for seen in ((3000, 300), (1000, 1500)):
+        p.place(*seen)
+        assert (p.x, p.y) == seen
+    p.place(2510, 300)                                                            # 刚好站在小的那个的左边，卡片不能有一半伸到大的那个上
+    p.data = {"due": []}
+    p.show_card()
+    monkeypatch.setattr(p.card, "geometry", where.append)
+    p.beside(p.card)
+    assert int(where[0].split("+")[1]) >= 2500
+    p.close("card")
+    p.place(2490 - p.w // 2, 1500)                                                # 走到照不到的地方就停下
+    p.act("walk")
+    p.direction = 1
+    for _ in range(20):
+        p.wander()
+        assert p.x + p.w // 2 < 2500 or p.y + p.h <= 800
+    assert not p.walk_until
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+def test_windows_knows_the_nearest_screen():
+    left, top, right, bottom = pet.screen_at(10, 10)                              # 主屏的左上角是 (0, 0)
+    assert (left, top) == (0, 0) and right >= 640 and bottom >= 480
+    far = pet.screen_at(10 ** 6, 10 ** 6)
+    assert far[2] > far[0] and far[3] > far[1]
+
+
+def test_the_computer_knows_how_long_nobody_touched_it():
+    assert 0 <= pet.idle() < 30 * 24 * 3600
+
+
+def test_one_bad_moment_does_not_stop_the_pet(window, monkeypatch):
+    """第二次点图标的那个程序还没写完，这边就去删它的文件，Windows 会拒绝。以前从这一刻起它就再也不动了，请它退出也不听。"""
+    p, noted = window, []
+    monkeypatch.setattr(pet.errors, "note", lambda kind, *_: noted.append(kind.__name__))
+
+    class Taken:
+        def __getattr__(self, name):
+            return lambda *a, **k: (_ for _ in ()).throw(PermissionError("in use")) if name != "exists" else True
+    monkeypatch.setattr(pet, "SHOW_FILE", Taken())
+    monkeypatch.setattr(p.desk, "open", lambda path: None)
+    drawn = []
+    monkeypatch.setattr(p, "draw", lambda: drawn.append(1))
+    p.tick()
+    assert p.jobs["tick"] in p.root.tk.splitlist(p.root.tk.call("after", "info")) and drawn                    # 别的照做，下一轮也排好了
+    monkeypatch.setattr(pet, "SHOW_FILE", pet.DATA_DIR / "pet.show")
+    for broken in ("receive", "check_tasks", "draw"):
+        monkeypatch.setattr(p, broken, lambda: 1 / 0)
+    pet.STOP_FILE.write_text("", encoding="utf-8")
+    monkeypatch.setattr(p.desk, "close", lambda: 1 / 0)                                                        # 收尾时出错也要退出
+    p.tick()
+    with pytest.raises(p.tk.TclError):
+        p.root.state()
+
+
+def test_a_broken_part_does_not_keep_the_others_from_working(window, monkeypatch):
+    p, noted = window, []
+    monkeypatch.setattr(pet.errors, "note", lambda kind, *_: noted.append(kind.__name__))
+    p.data = {"due": [{"id": 1, "due_ts": "not a number"}]}                                                     # 谁也没想到的数据
+    monkeypatch.setattr(p.desk.updating, "running", lambda: False)
+    p.updating, p.desk.updating.code = True, 0                                                                   # 正好更新好了
+    p.tick()
+    assert noted and p.reopen is not None                                                                        # 换成新版本才修得好它
+    with pytest.raises(p.tk.TclError):
+        p.root.state()
+
+
+def test_a_card_that_could_not_be_finished_does_not_silence_the_pet(window, monkeypatch):
+    """卡片搭到一半出了错：窗口还藏着，谁也看不见、关不掉。以前它就一直占着位置，提醒再也不出来。"""
+    p, noted = window, []
+    monkeypatch.setattr(pet.errors, "note", lambda kind, *_: noted.append(kind.__name__))
+    monkeypatch.setattr(p, "foot", lambda body: 1 / 0)
+    p.safely(p.open_card)
+    assert noted == ["ZeroDivisionError"] and p.card is None
+    monkeypatch.undo()
+    _hear_reminder(p)
+
+
+def test_the_round_goes_on_even_if_nothing_can_be_asked(window, monkeypatch):
+    """正被删掉的字条，Windows 连“在不在”都不让问；收拾没搭完的气泡时也可能再出一次错。哪一种都不能让它停住。"""
+    p = window
+    monkeypatch.setattr(pet.errors, "note", lambda *_: None)
+
+    class Broken:
+        def __getattr__(self, name):
+            return lambda *a, **k: (_ for _ in ()).throw(PermissionError("being deleted") if name == "exists" else p.tk.TclError("no such window"))
+
+    def goes_on():
+        if "tick" in p.jobs:
+            p.root.after_cancel(p.jobs.pop("tick"))
+        p.tick()
+        return p.jobs.get("tick") in p.root.tk.splitlist(p.root.tk.call("after", "info"))
+    with monkeypatch.context() as m:
+        m.setattr(pet, "STOP_FILE", Broken())
+        assert goes_on()
+    monkeypatch.setattr(p, "receive", lambda: 1 / 0)
+    p.card = Broken()
+    assert goes_on() and p.card is None
+
+
+def test_a_reminder_that_could_not_be_shown_is_tried_again_later(window, monkeypatch):
+    """以前先记成说过了才去画气泡。画不出来的话，这件事就再也没人说了。"""
+    p, clock, tries = window, [time.time()], []
+    monkeypatch.setattr(pet.time, "time", lambda: clock[0])
+    monkeypatch.setattr(pet.errors, "note", lambda *_: None)
+    with monkeypatch.context() as m:
+        m.setattr(p, "beside", lambda window: tries.append(1) or 1 / 0)
+        p.inbox.put(p.fetcher())
+        for _ in range(5):
+            p.safely(p.receive)
+        assert tries == [1]                                                       # 画不出来的时候不会半秒试一次
+        assert p.bubble is None and p.state["seen"] == {} == pet.load_state()["seen"]
+    clock[0] += 61
+    p.receive()
+    assert _said(p)
+
+
+def test_a_click_that_comes_while_another_is_read_is_not_lost(window, monkeypatch):
+    p, opened, real = window, [], pet.local
+    monkeypatch.setattr(p.desk, "open", opened.append)
+
+    def reading(path):
+        if path == "/todo":
+            pet.show("/settings")                                                 # 正在看第一张字条，又来了一张
+        return real(path)
+    monkeypatch.setattr(pet, "local", reading)
+    pet.show("/todo")
+    for _ in range(3):
+        p.asked()
+    assert opened == ["/todo", "/settings"]
+    assert not [f.name for f in pet.DATA_DIR.glob("pet.*") if f.suffix in (".show", ".taken")]
+
+
+def _said(p):
+    return p.bubble is not None and "Quiz" in _texts(p.bubble)
+
+
+def _hear_reminder(p):
+    p.inbox.put(p.fetcher())
+    p.receive()
+    assert _said(p)
+
+
+def test_a_reminder_that_was_cut_short_is_said_again(window, monkeypatch):
+    p = window
+    _hear_reminder(p)
+    p.tell("synced", n=0)                                                         # 刚冒出来，就被“同步好了”盖掉
+    assert not _said(p) and p.state["seen"] == {} == pet.load_state()["seen"]
+    p.close("bubble")
+    p.receive()
+    assert _said(p)
+    monkeypatch.setattr(pet, "presenting", lambda: True)                          # 开始全屏放映
+    p.step = 3
+    p.tick()
+    assert p.hidden and p.bubble is None and p.state["seen"] == {}
+    monkeypatch.setattr(pet, "presenting", lambda: False)
+    p.step = 3
+    p.tick()
+    p.receive()
+    assert _said(p)
+    p.minimise()                                                                  # 自己收起来的，就是看见了
+    assert p.state["seen"]
+
+
+def test_a_reminder_the_user_acted_on_is_not_said_again(window, monkeypatch):
+    p = window
+    monkeypatch.setattr(p.desk.login, "start", lambda *a: True)
+    p.data = {"due": [], "notes": ["Moodle 会话失效"]}
+    p.receive()
+    p.root.update()
+    _find(p.bubble, "Sign in to Moodle").event_generate("<Button-1>")             # 点了气泡里的按钮，接着它自己说了一句话
+    assert "Opening the sign-in window" in _texts(p.bubble)
+    p.close("bubble")
+    p.receive()
+    assert p.bubble is None and p.state["seen"]
+
+
+def test_a_reminder_nobody_was_there_for_is_said_again_when_they_are_back(window, monkeypatch):
+    p, clock, touched = window, [time.time()], [time.time() - 600]
+    monkeypatch.setattr(pet.time, "time", lambda: clock[0])
+    monkeypatch.setattr(pet, "idle", lambda: clock[0] - touched[0])
+    p.fetcher = lambda: {"due": [{"id": 1, "course": "FIT2102", "activity": "Quiz", "kind": "due", "due_ts": clock[0] + 2 * H, "url": "https://example.edu"}], "notes": []}
+
+    def after(seconds):
+        clock[0] += seconds
+        p.receive()
+    _hear_reminder(p)
+    clock[0] += 20
+    p.fade()
+    after(3000)
+    assert p.bubble is None                                                       # 还没人回来，不用对着空房间再说
+    touched[0] = clock[0]
+    after(1)
+    assert _said(p)                                                               # 一回来就再说一遍
+    clock[0] += 20
+    p.fade()
+    touched[0] = clock[0] + 5
+    after(6)
+    assert p.bubble is None                                                       # 人在，只是十几秒没动：看见了
+
+
+def test_a_reminder_still_on_screen_when_they_come_back_counts(window, monkeypatch):
+    p, clock, touched = window, [time.time()], [time.time() - 600]
+    monkeypatch.setattr(pet.time, "time", lambda: clock[0])
+    monkeypatch.setattr(pet, "idle", lambda: clock[0] - touched[0])
+    _hear_reminder(p)
+    clock[0] += 15
+    touched[0] = clock[0]
+    clock[0] += 5
+    p.fade()
+    clock[0] += 1
+    p.receive()
+    assert p.bubble is None and p.state["seen"]
 
 
 @pytest.fixture

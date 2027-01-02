@@ -22,7 +22,7 @@ from typing import Any
 
 from . import theme
 from .browser_login import OKTA_HOURS, okta_hours, okta_since
-from .local_state import atomic_write
+from .local_state import atomic_write, read_text
 from .paths import DATA_DIR, SECRETS_DIR, load_settings, page_timezone, save_settings
 from .timestamps import stamp
 
@@ -47,7 +47,7 @@ NOT_INSTALLED, SIGNED_OUT, NOT_SENT = 7, 8, 9
 
 def _read(path: Path) -> dict:
     try:
-        got = json.loads(path.read_text(encoding="utf-8"))
+        got = json.loads(read_text(path))
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}

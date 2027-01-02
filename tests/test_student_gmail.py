@@ -151,6 +151,16 @@ def test_rate_limited_write_is_not_retried(monkeypatch):
     assert calls == ["POST"] and raised.value.reason == "rateLimitExceeded"
 
 
+def test_all_requests_share_one_opener(monkeypatch):
+    """建一个就要读一遍系统里的证书，约 0.1 秒；看一次邮件有七个请求。"""
+    built = []
+    monkeypatch.setattr(gmail.urllib.request, "build_opener", lambda *a: built.append(a) or _rate_limited_opener([], 0))
+    client = gmail.Client(credentials=_Credentials())
+    for _ in range(3):
+        client.get("profile")
+    assert len(built) == 1
+
+
 def _msg(mid, labels=("INBOX", "UNREAD"), text="body", when=None):
     import time
     return {"id": mid, "threadId": "t" + mid, "labelIds": list(labels),

@@ -154,6 +154,16 @@ def test_marks_without_a_sign_in_or_a_connection(window, monkeypatch):
     assert b.get("/grades")[0] == 404                                             # 只导资料的模式不读成绩
 
 
+def test_no_connection_right_after_the_start_is_not_a_missing_sign_in(window):
+    """刚开机，网还没连上，待办也还没查到：以前这时打开窗口会叫人重新登录，其实登录还在。"""
+    d, b = window
+    d.data = d.checked = None
+    for state, asks in (("network_error", False), ("valid", False), ("needs_login", True)):
+        jobs.update_status({"session": {"state": state}})
+        assert d.signed_in() is not asks
+        assert ('action="/do/sign-in"' in b.get("/todo")[2].split("<main>")[1]) is asks
+
+
 def test_replies_open_the_post_on_ed(window):
     d, b = window
     posts = [{"ref": f"FIT2102#{n}", "title": f"Post {n}", "new": 1, "mine_or_watched": n < 3, "url": f"https://edstem.org/au/courses/10/discussion/{n}"} for n in range(1, 6)]
@@ -684,6 +694,32 @@ def test_what_nobody_asked_for_makes_way_for_other_programs(monkeypatch):
     (clicked, usual), (quiet, low) = began
     assert clicked[0] == sys.executable and usual is None
     assert (quiet, low) == (clicked, 0x4000) if sys.platform == "win32" else quiet == ["nice", *clicked]
+
+
+def test_two_clicks_at_the_same_moment_start_it_once(monkeypatch):
+    """网页和桌宠在不同的线程里，可能同时来点“同步”。"""
+    import threading
+    together, began = threading.Barrier(6), []
+
+    class Slow:
+        def __init__(self, *a, **k):
+            time.sleep(0.05)
+            began.append(1)
+
+        def poll(self):
+            return None
+    monkeypatch.setattr(desk.subprocess, "Popen", Slow)
+    task, answers = desk.Task("sync"), []
+
+    def click():
+        together.wait()
+        answers.append(task.start())
+    clicks = [threading.Thread(target=click) for _ in range(6)]
+    for c in clicks:
+        c.start()
+    for c in clicks:
+        c.join()
+    assert len(began) == 1 and sorted(answers) == [False] * 5 + [True] and task.running()
 
 
 def test_progress_follows_the_log():

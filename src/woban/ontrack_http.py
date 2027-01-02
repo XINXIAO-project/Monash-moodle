@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .local_state import once
 from .ontrack_parser import OnTrackError, _parse_instant, _redact
 
 MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
@@ -43,7 +44,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(_NoRedirect())
+@once
+def _opener() -> urllib.request.OpenerDirector:
+    """发第一个请求时才建，见 moodlelib._opener。"""
+    return urllib.request.build_opener(_NoRedirect())
 
 
 def normalize_base_url(url: str) -> str:
@@ -265,7 +269,7 @@ def _http_send(
         else:
             req.add_header(k, v)
     try:
-        resp = _opener.open(req, timeout=timeout)
+        resp = _opener().open(req, timeout=timeout)
         try:
             data = _read_bounded(resp, limit)
             hdrs = {k.lower(): v for k, v in resp.headers.items()}

@@ -19,7 +19,7 @@ from . import content_index, edlib, edsync, lessons
 from .edlib import EdAuthError
 from .moodlelib import DATA_DIR, MoodleAuthError, MoodleClient, db_connect, get_state, now_iso, set_state
 from .paths import HOME, FILES_DIR, keep_pages, load_settings
-from .local_state import atomic_write, file_lock
+from .local_state import atomic_write, file_lock, read_text
 from .syncer import CourseSync, clean, course_code, course_folder, set_pages_aside, write_links_md
 
 STATUS_FILE = HOME / "status.json"
@@ -282,11 +282,19 @@ def keepalive() -> int | None:
 
 # ---------------------------------------------------------------- 状态文件
 
+def _stored_status() -> dict:
+    """和 paths._stored_settings 一样：有这个文件却读不出来就报错。当成空的接着一存，哪天同步过、登录着没有就都忘了。"""
+    try:
+        data = json.loads(read_text(STATUS_FILE))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def read_status() -> dict:
     try:
-        data = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+        return _stored_status()
+    except OSError:
         return {}
 
 
@@ -298,7 +306,7 @@ def write_status(status: dict) -> None:
 def update_status(values: dict) -> dict:
     """锁住整个读取、合并、写入过程，续期和同步不互相覆盖。"""
     with file_lock(STATUS_FILE.with_suffix(".lock")):
-        status = read_status()
+        status = _stored_status()
         status.update(values)
         atomic_write(STATUS_FILE, json.dumps(status, ensure_ascii=False, indent=2))
         return status
